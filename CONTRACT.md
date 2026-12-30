@@ -1,32 +1,95 @@
-# GridTrace AI｜平行開發介面草案 v0.1
+# GridTrace AI｜v0.2 開發基準版
 
-適用於九宮格豪雨模擬。以下皆為合成資料與暫定介面，僅限本機模擬。隊友可先從 examples 複製同一輪資料。Phase 1、2 是本次實作範圍，之後的介面只供製作假服務。
+各組可直接依本版平行開發。所有例子只用於本機合成電網，不連接真實設備。版本 v0.2 是協作文件版號。後端仍為 v0.1，沿用 HTTP /api/v1、MQTT v1、schema_version "1.0"。舊版 RAIN-001 測試仍有效，請勿混用兩輪 ID。
 
-## 各組先做什麼
+**實作範圍**　Phase 1、2 可執行，詳見 [OpenAPI](openapi.json) 與 [環境說明](README.md)。Phase 3～7、容器、模型、試算及指令為約定介面，先用 JSON 做假服務。文件沒有授權操作任何實際電網。
 
-|負責範圍|可以先做|需要回覆的問題|
+## 先跑同一輪 RAIN-002
+
+[按角色取用全部範例](examples/v0.2/README.md) · [前端查詢快照](examples/v0.2/responses.json)
+
+|角色|第一個交付|驗收點|
 |---|---|---|
-|模擬與試算|用 register、event、heartbeat 三份 JSON 寫發送端，先模擬 B2 低電壓|能產生跨批次唯一事件 ID、事故 ID 和遞增心跳序號嗎？可提供開關狀態、試算編號、驗證條件與指令結果查詢嗎？|
-|平台與 Agent|提供本機 MQTT，依 draft.json 製作提交假資料|確認 Broker 位址、持久工作階段、各服務主題權限與容器內 API 位址。Agent 能一次交付多方案和查證依據嗎？|
-|模型|以來源和事件 ID 關聯波形，先回傳原因類別和信心分數|波形參照要用哪種識別碼？請確認取樣率、通道、單位、類別與未知原因表示法。|
-|前端|依查詢格式做事故清單、九宮格與設備狀態。把核准、執行做成兩個動作|確認位置 A1～C3、同格多設備、五種狀態與輪詢間隔是否可用。|
-|後端|提供事件去重、設備快照、狀態查詢、測試資料與介面文件|收到回覆後集中調整欄位與測試，破壞相容性時升版。|
+|平台與 Agent|依 platform 設定測試環境，串起 context、model、trial、draft|同一事故得到兩個方案，排除 P2 並說明理由|
+|模擬與試算|註冊 5 台設備，發兩筆告警與週期心跳，實作試算假回覆|B2 低電壓與 B3 水位異常都歸 INC-02，兩個量測點在線|
+|模型|讀 model-request，回 model-result|回傳原始來源和事件 ID，低信心顯示 UNKNOWN|
+|前端|先讀 responses、review、approved、changes|B3 有開關和水位計，核准後顯示待命，另按執行|
+|後端|維護格式、收件、查詢與測試|執行 python -m pytest -q，快照與跨組引用均通過|
 
-## Phase 1、2 串接順序
+### 本機三步驗收
 
-HTTP 基底 http://127.0.0.1:8000/api/v1 。JSON UTF-8，識別碼區分大小寫，限英數、底線、連字號與點，最長 80 字。時間帶時區，回傳 UTC。MQTT 3.1.1，QoS 1，retain=false。請勿在訊息中放密碼、憑證或含權杖的網址。
+1. 依 README 啟動後端。本機 Broker 需先由平台組啟動，並在啟動後端前設定 MQTT_PORT=1883。GET /health 的 mqtt 為 true 才送 MQTT。未啟動 Broker 也能用 responses.json 或測試驗收。
+2. 在專案根目錄用 PowerShell 執行下列命令。發送端需另備 Mosquitto 用戶端，依團隊環境提供授權，不把憑證寫進命令或檔案。首次心跳後 10 秒內查詢，持續展示須依下節更新心跳。
+3. 預期兩筆事件、同一事故、兩個 ONLINE。重新播放相同事件不加筆數。全新展示輪次請換 run_id、所有 event_id 及下游引用。
 
-1. POST /runs/RAIN-001/devices 傳 [register.json](examples/register.json)。一次註冊批次和完整設備，成功即 running。每輪一個模擬來源，換輪時換 run_id 和 event_id。設備位置與 ID 分開，switch 不列入量測點，meter、water 需回報。相同清單重送 200，變更回 409。格式錯誤 422，資源不存在 404。
-2. 發送 [event.json](examples/event.json) 至 gridtrace/v1/simulator/events。來源及事件 ID 合併識別，重送內容不變。事故以 run_id 和 incident_id 歸組，可省略 incident_id。未註冊者先存為待核對。量測鍵 voltage_v、current_a、water_m 分別為伏特、安培、公尺。waveform_ref 為選填的不透明識別碼，後端不下載。嚴重度 LOW、MEDIUM、HIGH、CRITICAL。
-3. 每 5 秒發 [heartbeat.json](examples/heartbeat.json) 至 gridtrace/v1/simulator/heartbeat。間隔由註冊指定。sequence 在同批次持續遞增，重送或較舊序號忽略。每次列出所有量測點，reporting=false 或缺席不更新該點。以接收時間計時，首次有效回報前 PENDING，正常 ONLINE，漏 2 次 DELAYED，漏 3 次 OFFLINE。來源整批漏 3 次優先顯示 UNKNOWN，只記一筆來源中斷。最後量測與回報時間分開顯示。
-4. POST /runs/RAIN-001/pause、/resume、/end（均接在批次 ID 後，空 body）。暫停凍結計時，恢復沿用序號，結束凍結快照。重播請建立新批次。
-5. GET /events?run_id=RAIN-001&device_id=MT-01、/events/{id}、/incidents、/runs、/runs/{run_id}/incidents/{incident_id} 及其 /events。事件清單另支援 incident_id、event_type、severity、start、end、order=asc|desc。清單回傳 {"items":[],"total":0}，limit 預設 100、上限 1000，offset 從 0 起。單筆 id 是後端 UUID。
-6. GET /runs/{run_id}/ 後接 devices、devices/{device_id}、locations、device-status、connectivity-logs、connectivity-summary。前端暫以 2 秒輪詢，先使用完整快照。狀態只表示通訊品質，不能用來推斷設備是否帶電。
+```powershell
+$api = 'http://127.0.0.1:8000/api/v1'
+$dir = 'examples/v0.2'
+Invoke-RestMethod -Method Post -Uri "$api/runs/RAIN-002/devices" -ContentType 'application/json' -InFile "$dir/register.json"
+mosquitto_pub -h 127.0.0.1 -p 1883 -q 1 -t gridtrace/v1/simulator/events -f "$dir/event.json"
+mosquitto_pub -h 127.0.0.1 -p 1883 -q 1 -t gridtrace/v1/simulator/events -f "$dir/water.json"
+mosquitto_pub -h 127.0.0.1 -p 1883 -q 1 -t gridtrace/v1/simulator/heartbeat -f "$dir/heartbeat.json"
+Invoke-RestMethod "$api/incidents?run_id=RAIN-002"
+Invoke-RestMethod "$api/runs/RAIN-002/connectivity-summary"
+```
 
-## Phase 3～7 預留規格，尚未開放
+## 平台組｜連線和資料規則
 
-- **3 草稿**　預計 POST /runs/{run_id}/incidents/{incident_id}/drafts，見 [draft.json](examples/draft.json)。Agent 一次提交多方案及試算編號、結果、查證時間、量測摘要、來源事件、排序版本。submission_id 防重送，保留歷次版本。僅最新版能送審。依賴的開關改變或關鍵量測失聯即過期，必須重算。範例省略實際驗證門檻，不能直接執行。
-- **4 審核**　伺服器端個人工作階段。檢視者唯讀，管理員管帳號，只有值班員能審核。服務身分不可核准。POST /drafts/{id}/decisions 帶 version、decision、plan_id、reason。非推薦方案與退回必填原因，只能選有效且試算通過的方案。同版本僅第一筆有效決定生效，競爭失敗回 409 和最新狀態。退回須交新版。
-- **5 模擬執行**　核准只進待命。值班員另 POST /decisions/{id}/execute。重新驗證批次、版本、設備與授權後逐步送出。預留 gridtrace/v1/simulator/commands、replies、queries 三個主題。每步含 run_id、execution_id、command_id、step、device_id、target。模擬器按 command_id 去重。逾時暫停並查原 ID，仍未知交人工。所有步驟成功後，另讀新開關狀態和電壓比對方案條件才成功。
-- **6 恢復與稽核**　重啟後核對指令和設備，再由值班員按繼續。GET /changes?after=更新序號 增量輪詢。記錄登入、權限變動、審核、執行、結果與拒絕原因，含操作者、時間、版本和狀態轉換。紀錄不可經 API 改刪。管理員看全站，值班員看事故，檢視者看去敏摘要。資料庫異常時停止核准與執行，告警未入庫不確認，測試持久工作階段與佇列上限。
-- **7 驗收**　固定合成模擬器與 Agent 走實際 API、MQTT，替換隊友服務後重跑。每秒 10 筆持續 60 秒，核對 600 筆內容並記錄入庫與查詢延遲。豪雨情境連跑 10 輪，核准與執行分離、無重複操作效果。輸出測試報告、事件核對、延遲統計和去敏時間線。
+|服務名|預設連接埠|責任與限制|
+|---|---:|---|
+|backend|8000|本機 http://127.0.0.1:8000/api/v1，單一 worker。容器目標 http://backend:8000/api/v1|
+|postgres|5432|專案專用測試庫 gridtrace，僅後端連線。現有程式無 DATABASE_URL 時用 SQLite|
+|mosquitto|1883|MQTT 3.1.1，QoS 1，retain=false，僅限隔離本機網路|
+|agent / model / simulator|8001 / 8002 / 8003|模擬服務內網通訊，HTTP 路徑均以 /api/v1 起算|
+|frontend|5173|本機同源代理 /api 到 backend，輪詢每 2 秒|
+
+容器是目標部署方式。目前 receiver.py 的 Broker 固定 127.0.0.1，MQTT_PORT 未設時關閉；獨立容器串接前需支援主機名 mosquitto。現有 MQTT_USER、MQTT_PASSWORD 由執行環境供應。禁止提交憑證。第一版只在本機開發，未完成驗證與權限控管前不公開服務。
+
+- MQTT 主題前綴 gridtrace/v1/simulator/。模擬器發 events、heartbeat，後端訂閱。預留模擬器發 replies，後端發 commands、queries，對端各自訂閱。其餘服務不直接存取 MQTT。以獨立帳號與最低權限設定 ACL。
+- 後端單一 client_id 為 gridtrace-core-v1，clean_session=false。平台組啟用持久化，離線佇列初值每用戶端 2000 筆，達 80% 告警。寫入完成才確認，異常中斷後修復並重啟，超限需按來源清單核對補送。
+- JSON UTF-8，單筆 MQTT 最多 262144 bytes。時間 RFC 3339 帶時區，輸出 UTC。ID 為 1～80 個英數字、底線、連字號或點，區分大小寫。避免單獨使用 . 或 .. 作路徑。輸入只用已定義鍵，數值需有限。假服務範例各鍵預設必填，null 表示該值不適用。已實作格式以 Schema 為準。
+- HTTP 查詢逾時 5 秒，可退避重試兩次。寫入不得盲目重試。相同防重鍵與內容回原結果，鍵同內容不同回 409。清單回 items、total，limit 預設 100、上限 1000，offset 從 0 開始。
+
+## Phase 1、2｜已實作
+
+- POST /runs/{run_id}/devices 接 [註冊](examples/v0.2/register.json)。模擬器產生批次，一次登記 1～1000 台，成功即 running。位置 A1～C3 可共用，設備 ID 批次內唯一。switch、meter、water 分別代表開關、電表、水位計。清單重排可重送，內容改變須新批次。POST /runs/{run_id}/{action} 空 body，pause 暫停計時，resume 延續序號，end 結束。停止時發送端也應停止送件，事件接收器目前不阻擋遲到事件。
+- events 收 [低電壓](examples/v0.2/event.json) 和 [高水位](examples/v0.2/water.json)。每個來源跨批次唯一 event_id，重送沿用原值。相同來源和事件 ID 內容衝突時保留原件並另存衝突，格式錯誤只記原因、長度與時間。run_id 必填，incident_id 可空，以兩者歸組。待核對設備先保存，註冊後按來源與設備補對。device_verified 不等於操作授權。
+- severity 用 LOW、MEDIUM、HIGH、CRITICAL。event_type 優先 UNDERVOLTAGE、HIGH_WATER、OVERCURRENT、SWITCH_FAULT。measurements 可省略，voltage_v、current_a 為有效值 V、A，water_m 為公尺。waveform_ref 只傳識別碼，禁止網址。無波形填 null。
+- heartbeat 收[整批心跳](examples/v0.2/heartbeat.json)。interval_seconds 預設 5，接受 1～3600。每次更新 sent_at，sequence 每批從 1 遞增，舊序號忽略。meter、water 每次列出，缺席或 reporting=false 不更新。首次有效回報前 PENDING，之後 ONLINE，漏 2 次 DELAYED，漏 3 次 OFFLINE。整批漏 3 次則全為 UNKNOWN，記一筆來源中斷。由後端接收時間判斷，保留最後量測與時間。連線狀態不表示帶電。
+- GET /events 可依 run_id、device_id、incident_id、event_type、severity、start、end、order=asc|desc 篩選，/events/{id} 用後端 UUID。GET /incidents 可依 run_id、device_id 查詢。GET /runs，及 /runs/{run_id}/ 下的 devices、devices/{device_id}、locations、device-status、connectivity-summary、connectivity-logs、incidents/{incident_id}、incidents/{incident_id}/events。
+- 現行 HTTP 回 200，找不到單筆 404，清單衝突或非法批次切換 409，輸入不符 422，錯誤讀 detail。現行 Schema 見 [註冊](examples/Registration.schema.json)、[事件](examples/Event.schema.json)、[心跳](examples/Heartbeat.schema.json)。
+
+## Phase 3｜模型、試算及 Agent 假服務
+
+以下路由皆待實作。依 [範例索引](examples/v0.2/README.md) 回固定內容即可。預設單次 HTTP 請求逾時 5 秒，缺少關鍵資料不得產生可執行方案。
+
+1. 模擬器透過 GET /runs/{run_id}/waveforms/{waveform_ref} 提供 model-request。Agent 轉交模型 POST /predict，回 model-result。測試訊號為 60 Hz、960 Hz 取樣，兩個等長的瞬時值陣列 voltage_v、current_a，時間遞增，16 點一週期，首版以單週期測串接。非訓練資料規格。找不到波形或模型逾時記 UNKNOWN，不捏造機率。
+2. 模型回 TREE、ANIMAL、NORMAL 機率，總和 1（誤差不超過 0.000001），confidence 取最大值。低於 0.60 或同分則 UNKNOWN。缺波形跳過模型。淹水由獨立情境規則判斷。
+3. Agent 從模擬器 GET /runs/{run_id}/context 取 agent-context。雨量 mm/h、線路餘裕 kW。此合成案例水位達 0.80 m 即排除 B3 的 SW-03。試算 POST /trials 傳 trial-request，回 trial-result。以 run_id + request_id 防重。state_version 代表模擬電網快照，試算不可改動目前狀態。
+4. 分別檢查連通性、容量，再做潮流驗證。示例以 220 V 的 95%～105%、負載不超過 100% 作合成驗收值，僅適用此模擬。未通過者仍列原因，steps 空、check 為 null。固定排序 v1 只比較合格者，優先 critical_sites 多、restored_users 多、步驟少、plan_id 字典序小。無合格方案時 recommended_id 為 null，禁止核准。
+5. Agent POST /runs/{run_id}/incidents/{incident_id}/drafts 至後端。提交 draft，回 201 review。比對路徑、證據、試算 ID、結果和排序。相同事故內 submission_id 防重，版本由後端遞增，舊版保留但不可審核。關鍵點失聯、依賴開關改變或快照已被取代時，受影響草稿標 EXPIRED，重算後再送。Agent 只有查詢和提交權。
+
+## Phase 4、5｜人工審核與模擬執行假服務
+
+- 個人帳號採伺服器工作階段。GET /drafts/{id} 取 review。檢視者唯讀，管理員管帳號但無核准權，只有值班員能決定及執行。Agent 和模擬器用獨立服務身分，不能核准。
+- POST /drafts/{id}/decisions 傳 decision 或 return。只允許最新、有效且通過試算的方案。非推薦與退回必填理由。退回後狀態 RETURNED，Agent 須交新版。以交易保證同版第一個有效決定生效，競爭者回 409 及最新狀態。核准回 approved，狀態 STANDBY，**此時不得送指令**。
+- 值班員另按執行，POST /decisions/{id}/execute 傳 execute，以決定 ID 和 request_id 去重，每筆決定只建立一個任務。再次檢查權限、批次 running、設備已確認、關鍵量測在線、快照與方案版本。通過回 202 和 execution_id、status=RUNNING。缺身分 401，權限不足 403，失效 409（見 error），格式 422，服務不可用 503。
+- 後端先持久化每一步再送 commands，模擬器在 replies 回覆，step 從 1 開始，target 僅 OPEN 或 CLOSED。command_id 全域唯一，重複指令回已存結果，不重做。核對 run_id、execution_id、command_id、step、設備和實際狀態，SUCCEEDED 且 actual 符合才送下一步。FAILED 停止，保留已完成步驟，不自動回滾。
+- 5 秒未回覆時先暫停，送 queries 查同一 ID，回 replies。再等 5 秒仍未知或回 UNKNOWN 就轉 NEEDS_REVIEW，不重發操作。重啟先核對原指令和最新狀態，符合才允許值班員按繼續。意外狀態變動須重新試算。
+- 最後從模擬器 GET /runs/{run_id}/executions/{execution_id}/verification 讀取全新快照，observed_at 須晚於最後一步完成時間。開關和電壓均符合 check 才能標 SUCCEEDED。資料缺失或不符轉 NEEDS_REVIEW，不能以單一回覆宣告復電。
+
+## Phase 6、7｜恢復、稽核與驗收
+
+前端目前每 2 秒輪詢完整快照。後續 GET /changes?after=40 回 changes，依 seq 遞增，只取大於游標的項目，處理完成保存 next_after。has_more 為 true 時立即補頁，游標過期回 410 並重拉快照。不同權限可見序號可能不連續。
+
+登入、權限修改、審核、執行、結果和拒絕原因留不可經 API 改刪的紀錄，包含操作者、時間、版本及狀態變化。管理員看全站，值班員看相關事故，檢視者只看去敏摘要。資料庫異常時停止核准與執行。
+
+|驗收層級|通過條件|
+|---|---|
+|本機契約測試|100 筆亂序加 30 次重送，核對內容、衝突與錯誤。新範例比對 API 回應，忽略隨機 UUID。跨組 ID、時序、步驟及模擬驗證值一致|
+|平台整合，待測|實際 PostgreSQL、Mosquitto 和服務帳號。每秒 10 筆持續 60 秒，600 筆逐筆核對，記錄入庫和查詢延遲。測中斷、重連及佇列上限|
+|全流程，待測|10 輪不同批次的豪雨，從事件到人工核准、另按執行、最終驗證。不得重複操作。另測退回、舊版本、無權限、逾時及重啟。保留測試報告、核對結果、延遲統計與去敏時間線|
+
+## 變更方式
+
+隊友可直接採用上述預設。需要變更時提供受影響服務、舊欄位、新 JSON 範例和原因。後端先核對相容性，再同步更新文件、範例與測試。已實作接收器拒絕額外欄位，新增欄位也要先協調。破壞性變更另開訊息版本，不原地改寫舊格式。

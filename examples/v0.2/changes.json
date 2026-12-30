@@ -1,0 +1,39 @@
+{
+  "items": [
+    {
+      "seq": 41,
+      "run_id": "RAIN-002",
+      "incident_id": "INC-02",
+      "kind": "DECISION",
+      "actor": "operator-01",
+      "at": "2027-01-04T02:30:06Z",
+      "version": 1,
+      "before": "PENDING_REVIEW",
+      "after": "STANDBY"
+    },
+    {
+      "seq": 42,
+      "run_id": "RAIN-002",
+      "incident_id": "INC-02",
+      "kind": "EXECUTION",
+      "actor": "operator-01",
+      "at": "2027-01-04T02:30:07Z",
+      "version": 1,
+      "before": "STANDBY",
+      "after": "RUNNING"
+    },
+    {
+      "seq": 43,
+      "run_id": "RAIN-002",
+      "incident_id": "INC-02",
+      "kind": "VERIFICATION",
+      "actor": "backend",
+      "at": "2027-01-04T02:30:12Z",
+      "version": 1,
+      "before": "RUNNING",
+      "after": "SUCCEEDED"
+    }
+  ],
+  "next_after": 43,
+  "has_more": false
+}

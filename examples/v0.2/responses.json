@@ -1,0 +1,183 @@
+{
+  "/api/v1/events?run_id=RAIN-002": {
+    "total": 2,
+    "items": [
+      {
+        "schema_version": "1.0",
+        "run_id": "RAIN-002",
+        "source_id": "sim-01",
+        "event_id": "EV-202",
+        "incident_id": "INC-02",
+        "device_id": "WL-01",
+        "event_type": "HIGH_WATER",
+        "severity": "HIGH",
+        "occurred_at": "2027-01-04T02:30:01.000000+00:00",
+        "measurements": {
+          "water_m": 0.82
+        },
+        "waveform_ref": null,
+        "id": "179641b0-06ef-4ed5-bc67-c60edced47df",
+        "received_at": "2027-01-04T02:30:01.000000+00:00",
+        "device_verified": true
+      },
+      {
+        "schema_version": "1.0",
+        "run_id": "RAIN-002",
+        "source_id": "sim-01",
+        "event_id": "EV-201",
+        "incident_id": "INC-02",
+        "device_id": "MT-01",
+        "event_type": "UNDERVOLTAGE",
+        "severity": "HIGH",
+        "occurred_at": "2027-01-04T02:30:00.000000+00:00",
+        "measurements": {
+          "voltage_v": 165.2,
+          "current_a": 32.8
+        },
+        "waveform_ref": "WAVE-02",
+        "id": "b7196139-2c0a-46c2-b8ac-24c81e284e3f",
+        "received_at": "2027-01-04T02:30:00.000000+00:00",
+        "device_verified": true
+      }
+    ]
+  },
+  "/api/v1/incidents?run_id=RAIN-002": {
+    "total": 1,
+    "items": [
+      {
+        "run_id": "RAIN-002",
+        "incident_id": "INC-02",
+        "event_count": 2
+      }
+    ]
+  },
+  "/api/v1/runs": {
+    "total": 1,
+    "items": [
+      {
+        "run_id": "RAIN-002",
+        "phase": "running"
+      }
+    ]
+  },
+  "/api/v1/runs/RAIN-002/devices": {
+    "total": 5,
+    "items": [
+      {
+        "device_id": "MT-01",
+        "kind": "meter",
+        "location": "B2"
+      },
+      {
+        "device_id": "SW-01",
+        "kind": "switch",
+        "location": "A1"
+      },
+      {
+        "device_id": "SW-02",
+        "kind": "switch",
+        "location": "B1"
+      },
+      {
+        "device_id": "SW-03",
+        "kind": "switch",
+        "location": "B3"
+      },
+      {
+        "device_id": "WL-01",
+        "kind": "water",
+        "location": "B3"
+      }
+    ]
+  },
+  "/api/v1/runs/RAIN-002/locations": {
+    "total": 9,
+    "items": [
+      {
+        "location": "A1",
+        "devices": [
+          "SW-01"
+        ]
+      },
+      {
+        "location": "A2",
+        "devices": []
+      },
+      {
+        "location": "A3",
+        "devices": []
+      },
+      {
+        "location": "B1",
+        "devices": [
+          "SW-02"
+        ]
+      },
+      {
+        "location": "B2",
+        "devices": [
+          "MT-01"
+        ]
+      },
+      {
+        "location": "B3",
+        "devices": [
+          "SW-03",
+          "WL-01"
+        ]
+      },
+      {
+        "location": "C1",
+        "devices": []
+      },
+      {
+        "location": "C2",
+        "devices": []
+      },
+      {
+        "location": "C3",
+        "devices": []
+      }
+    ]
+  },
+  "/api/v1/runs/RAIN-002/device-status": {
+    "total": 2,
+    "items": [
+      {
+        "device_id": "MT-01",
+        "status": "ONLINE",
+        "last_seen_at": "2027-01-04T02:30:02.000000+00:00",
+        "last_measurement": {
+          "voltage_v": 165.2,
+          "current_a": 32.8
+        },
+        "measured_at": "2027-01-04T02:30:00.000000+00:00"
+      },
+      {
+        "device_id": "WL-01",
+        "status": "ONLINE",
+        "last_seen_at": "2027-01-04T02:30:02.000000+00:00",
+        "last_measurement": {
+          "water_m": 0.82
+        },
+        "measured_at": "2027-01-04T02:30:01.000000+00:00"
+      }
+    ]
+  },
+  "/api/v1/runs/RAIN-002/connectivity-summary": {
+    "phase": "running",
+    "source_down": false,
+    "counts": {
+      "ONLINE": 2
+    }
+  },
+  "/api/v1/runs/RAIN-002/connectivity-logs": {
+    "total": 0,
+    "items": []
+  },
+  "/api/v1/runs/RAIN-002/incidents/INC-02": {
+    "run_id": "RAIN-002",
+    "incident_id": "INC-02",
+    "event_count": 2
+  }
+}

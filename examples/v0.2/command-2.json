@@ -1,0 +1,8 @@
+{
+  "run_id": "RAIN-002",
+  "execution_id": "X-02",
+  "command_id": "CMD-22",
+  "step": 2,
+  "device_id": "SW-02",
+  "target": "CLOSED"
+}

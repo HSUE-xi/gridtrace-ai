@@ -1,0 +1,23 @@
+{
+  "contract_version": "0.2",
+  "services": {
+    "backend": 8000,
+    "postgres": 5432,
+    "mosquitto": 1883,
+    "agent": 8001,
+    "model": 8002,
+    "simulator": 8003,
+    "frontend": 5173
+  },
+  "host_api": "http://127.0.0.1:8000/api/v1",
+  "compose_api": "http://backend:8000/api/v1",
+  "mqtt": {
+    "protocol": "3.1.1",
+    "qos": 1,
+    "retain": false,
+    "prefix": "gridtrace/v1/simulator/",
+    "client_id": "gridtrace-core-v1",
+    "clean_session": false
+  },
+  "poll_ms": 2000
+}

@@ -1,0 +1,11 @@
+{
+  "run_id": "RAIN-002",
+  "execution_id": "X-02",
+  "command_id": "CMD-21",
+  "step": 1,
+  "device_id": "SW-01",
+  "target": "OPEN",
+  "status": "SUCCEEDED",
+  "actual": "OPEN",
+  "completed_at": "2027-01-04T02:30:09Z"
+}

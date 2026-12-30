@@ -1,0 +1,69 @@
+{
+  "run_id": "RAIN-002",
+  "incident_id": "INC-02",
+  "draft_id": "D-02",
+  "version": 1,
+  "status": "PENDING_REVIEW",
+  "schema_version": "1.0",
+  "source_id": "agent-01",
+  "submission_id": "SUB-02",
+  "state_version": 11,
+  "evidence": [
+    {
+      "source_id": "sim-01",
+      "event_id": "EV-201",
+      "checked_at": "2027-01-04T02:30:03Z",
+      "measurements": {
+        "voltage_v": 165.2,
+        "current_a": 32.8
+      }
+    },
+    {
+      "source_id": "sim-01",
+      "event_id": "EV-202",
+      "checked_at": "2027-01-04T02:30:03Z",
+      "measurements": {
+        "water_m": 0.82
+      }
+    }
+  ],
+  "ranking_version": "v1",
+  "recommended_id": "P1",
+  "plans": [
+    {
+      "plan_id": "P1",
+      "trial_id": "T-21",
+      "passed": true,
+      "steps": [
+        {
+          "device_id": "SW-01",
+          "target": "OPEN"
+        },
+        {
+          "device_id": "SW-02",
+          "target": "CLOSED"
+        }
+      ],
+      "reason": "隔離異常區段，避開 B3 積水點",
+      "restored_users": 120,
+      "critical_sites": 1,
+      "peak_load_pct": 78,
+      "check": {
+        "device_id": "MT-01",
+        "min_voltage_v": 209,
+        "max_voltage_v": 231
+      }
+    },
+    {
+      "plan_id": "P2",
+      "trial_id": "T-22",
+      "passed": false,
+      "steps": [],
+      "reason": "路徑經過禁用的 SW-03",
+      "restored_users": 0,
+      "critical_sites": 0,
+      "peak_load_pct": null,
+      "check": null
+    }
+  ]
+}

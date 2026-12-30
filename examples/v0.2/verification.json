@@ -1,0 +1,16 @@
+{
+  "run_id": "RAIN-002",
+  "execution_id": "X-02",
+  "observed_at": "2027-01-04T02:30:11Z",
+  "switches": {
+    "SW-01": "OPEN",
+    "SW-02": "CLOSED",
+    "SW-03": "OPEN"
+  },
+  "measurements": [
+    {
+      "device_id": "MT-01",
+      "voltage_v": 220
+    }
+  ]
+}

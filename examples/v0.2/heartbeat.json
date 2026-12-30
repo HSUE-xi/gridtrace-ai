@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0",
+  "run_id": "RAIN-002",
+  "source_id": "sim-01",
+  "sequence": 1,
+  "sent_at": "2027-01-04T02:30:02Z",
+  "devices": [
+    {
+      "device_id": "MT-01",
+      "reporting": true
+    },
+    {
+      "device_id": "WL-01",
+      "reporting": true
+    }
+  ]
+}

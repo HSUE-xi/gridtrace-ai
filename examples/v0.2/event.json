@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0",
+  "run_id": "RAIN-002",
+  "source_id": "sim-01",
+  "event_id": "EV-201",
+  "incident_id": "INC-02",
+  "device_id": "MT-01",
+  "event_type": "UNDERVOLTAGE",
+  "severity": "HIGH",
+  "occurred_at": "2027-01-04T02:30:00Z",
+  "measurements": {
+    "voltage_v": 165.2,
+    "current_a": 32.8
+  },
+  "waveform_ref": "WAVE-02"
+}

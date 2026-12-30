@@ -1,0 +1,18 @@
+{
+  "run_id": "RAIN-002",
+  "incident_id": "INC-02",
+  "state_version": 11,
+  "observed_at": "2027-01-04T02:30:03Z",
+  "rain_mm_h": 55,
+  "water_m": 0.82,
+  "water_device_id": "WL-01",
+  "blocked_devices": [
+    "SW-03"
+  ],
+  "switches": {
+    "SW-01": "CLOSED",
+    "SW-02": "OPEN",
+    "SW-03": "OPEN"
+  },
+  "spare_capacity_kw": 90
+}

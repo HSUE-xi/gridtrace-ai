@@ -1,0 +1,15 @@
+{
+  "run_id": "RAIN-002",
+  "incident_id": "INC-02",
+  "source_id": "sim-01",
+  "event_id": "EV-201",
+  "waveform_ref": "WAVE-02",
+  "model_version": "mock-01",
+  "probabilities": {
+    "TREE": 0.37,
+    "ANIMAL": 0.21,
+    "NORMAL": 0.42
+  },
+  "cause": "UNKNOWN",
+  "confidence": 0.42
+}

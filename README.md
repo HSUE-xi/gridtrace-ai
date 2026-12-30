@@ -1,6 +1,6 @@
-# GridTrace AI 後端｜v0.1
+# GridTrace AI｜v0.2 開發基準版
 
-先讀 [平行開發草案](CONTRACT.md)。[HTTP 請求規格](openapi.json) 可匯入 API 工具。前端可直接讀取[查詢回應樣本](examples/responses.json)。模擬器可對照 [設備註冊](examples/Registration.schema.json)、[告警](examples/Event.schema.json)、[心跳](examples/Heartbeat.schema.json) 的 JSON Schema。examples/draft.json 僅供 Phase 3 討論。
+先讀 [團隊技術規格](CONTRACT.md)，再依 [各組 JSON 索引](examples/v0.2/README.md) 串接 RAIN-002。前端可直接用 [實際查詢樣本](examples/v0.2/responses.json)。[OpenAPI](openapi.json) 僅列出已實作的 Phase 1、2，後端程式版號仍為 v0.1。模型、試算、Agent、審核與執行範例供假服務使用。舊版 RAIN-001 保留作回歸測試。
 
 ## 本機執行
 

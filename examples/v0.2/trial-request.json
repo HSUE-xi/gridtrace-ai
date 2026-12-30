@@ -1,0 +1,28 @@
+{
+  "run_id": "RAIN-002",
+  "incident_id": "INC-02",
+  "request_id": "REQ-02",
+  "state_version": 11,
+  "excluded_devices": [
+    "SW-03"
+  ],
+  "evidence": [
+    {
+      "source_id": "sim-01",
+      "event_id": "EV-201",
+      "checked_at": "2027-01-04T02:30:03Z",
+      "measurements": {
+        "voltage_v": 165.2,
+        "current_a": 32.8
+      }
+    },
+    {
+      "source_id": "sim-01",
+      "event_id": "EV-202",
+      "checked_at": "2027-01-04T02:30:03Z",
+      "measurements": {
+        "water_m": 0.82
+      }
+    }
+  ]
+}

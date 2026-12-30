@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "run_id": "RAIN-002",
+  "source_id": "sim-01",
+  "event_id": "EV-202",
+  "incident_id": "INC-02",
+  "device_id": "WL-01",
+  "event_type": "HIGH_WATER",
+  "severity": "HIGH",
+  "occurred_at": "2027-01-04T02:30:01Z",
+  "measurements": {
+    "water_m": 0.82
+  },
+  "waveform_ref": null
+}
