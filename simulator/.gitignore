@@ -1,0 +1,7 @@
+# 保留模擬量化報表供評審與隊友查驗
+!reports/
+!reports/*.csv
+__pycache__/
+.pytest_cache/
+*.pyc
+*.log

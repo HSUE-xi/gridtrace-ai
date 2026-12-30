@@ -1,0 +1,98 @@
+{
+  "schema_version": "1.0",
+  "contract_doc_version": "v0.2",
+  "site_id": "SITE_SIX_SECTION_11KV",
+  "is_simulated": true,
+  "parameter_note": "本設定檔將 gridtrace-ai v0.2 範例裝置（SW-01/02/03、MT-01、WL-01）對應至六區段 11.4 kV OpenDSS 模擬電網，所有參數與合成波形均為假設模擬值。",
+  "default_run_id": "RAIN-002",
+  "initial_state_version": 11,
+  "default_fault_section": "S1",
+  "default_water_threshold_m": 0.8,
+  "nominal_low_voltage_v": 220.0,
+  "voltage_check_min_pu": 0.95,
+  "voltage_check_max_pu": 1.05,
+  "voltage_check_min_v": 209.0,
+  "voltage_check_max_v": 231.0,
+  "device_to_asset": {
+    "SW-01": {
+      "kind": "switch",
+      "asset_id": "SW_F1_CB",
+      "location": "A1"
+    },
+    "SW-02": {
+      "kind": "switch",
+      "asset_id": "SW_TIE",
+      "location": "B1"
+    },
+    "SW-03": {
+      "kind": "switch",
+      "asset_id": "SW_S2_S3",
+      "location": "B3"
+    },
+    "SW-04": {
+      "kind": "switch",
+      "asset_id": "SW_S1_S2",
+      "location": "A2"
+    },
+    "MT-01": {
+      "kind": "meter",
+      "asset_id": "b_s3_out",
+      "location": "B2"
+    },
+    "WL-01": {
+      "kind": "water",
+      "asset_id": "WL_S3_FLOOD",
+      "location": "B3"
+    }
+  },
+  "section_metrics": {
+    "S1": {
+      "restored_users": 120,
+      "critical_sites": 1,
+      "meter_device_id": "MT-01"
+    },
+    "S2": {
+      "restored_users": 85,
+      "critical_sites": 0,
+      "meter_device_id": "MT-01"
+    },
+    "S3": {
+      "restored_users": 60,
+      "critical_sites": 0,
+      "meter_device_id": "MT-01"
+    },
+    "S4": {
+      "restored_users": 110,
+      "critical_sites": 1,
+      "meter_device_id": "MT-01"
+    },
+    "S5": {
+      "restored_users": 80,
+      "critical_sites": 0,
+      "meter_device_id": "MT-01"
+    },
+    "S6": {
+      "restored_users": 55,
+      "critical_sites": 0,
+      "meter_device_id": "MT-01"
+    }
+  },
+  "default_context": {
+    "incident_id": "INC-02",
+    "observed_at": "2027-01-04T02:30:03Z",
+    "rain_mm_h": 55.0,
+    "water_m": 0.82,
+    "water_device_id": "WL-01",
+    "spare_capacity_kw": 90.0
+  },
+  "waveforms": {
+    "WAVE-02": {
+      "incident_id": "INC-02",
+      "source_id": "sim-01",
+      "event_id": "EV-201",
+      "sample_rate_hz": 960,
+      "voltage_v": [0, 89, 165, 216, 234, 216, 165, 89, 0, -89, -165, -216, -234, -216, -165, -89],
+      "current_a": [0, 18, 33, 43, 46, 43, 33, 18, 0, -18, -33, -43, -46, -43, -33, -18]
+    }
+  }
+}
