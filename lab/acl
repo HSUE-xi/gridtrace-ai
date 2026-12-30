@@ -1,0 +1,6 @@
+user consumer
+topic read gridtrace/v1/simulator/events
+topic read gridtrace/v1/simulator/heartbeat
+user producer
+topic write gridtrace/v1/simulator/events
+topic write gridtrace/v1/simulator/heartbeat

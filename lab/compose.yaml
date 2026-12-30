@@ -1,0 +1,111 @@
+name: gtlab02
+x-seed: &seed
+  image: gtlab02-core:local
+  network_mode: none
+  read_only: true
+  mem_limit: 96m
+  command:
+    - python
+    - -B
+    - -c
+    - |
+      from pathlib import Path
+      import secrets, os
+      for name in os.environ['NAMES'].split():
+          path=Path('/tmp') / name
+          if not path.exists():
+              with path.open('x') as out:
+                  out.write(secrets.token_hex(28))
+          if name in ('db', 'mqtt'):
+              target=Path('/var/tmp') / name
+              if not target.exists():
+                  with target.open('x') as out:
+                      out.write(path.read_text())
+              assert target.read_text()==path.read_text()
+services:
+  dbseed:
+    <<: *seed
+    environment:
+      NAMES: admin db
+    volumes: [dbkeys:/tmp, appkeys:/var/tmp]
+  mqttseed:
+    <<: *seed
+    depends_on:
+      dbseed: {condition: service_completed_successfully}
+    environment:
+      NAMES: mqtt producer
+    volumes: [mqkeys:/tmp, appkeys:/var/tmp]
+  db:
+    image: postgres:16-bookworm
+    mem_limit: 384m
+    cpus: 0.75
+    depends_on:
+      dbseed: {condition: service_completed_successfully}
+    environment:
+      POSTGRES_DB: gridtrace
+      POSTGRES_PASSWORD_FILE: /run/dbkeys/admin
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - dbkeys:/run/dbkeys:ro
+      - ./bootstrap.sql:/docker-entrypoint-initdb.d/10-grid.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "gridtrace"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  broker:
+    image: eclipse-mosquitto:2
+    user: mosquitto
+    depends_on:
+      mqttseed: {condition: service_completed_successfully}
+    mem_limit: 96m
+    cpus: 0.25
+    volumes:
+      - mqkeys:/run/mqkeys:ro
+      - messages:/mosquitto/data
+      - ./broker.conf:/lab/broker.conf:ro
+      - ./acl:/lab/acl:ro
+    tmpfs: [/tmp]
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        { printf 'consumer:'; cat /run/mqkeys/mqtt; printf '\nproducer:'; cat /run/mqkeys/producer; printf '\n'; } > /tmp/users
+        mosquitto_passwd -U /tmp/users
+        exec mosquitto -c /lab/broker.conf
+  api:
+    image: gtlab02-core:local
+    mem_limit: 256m
+    cpus: 0.75
+    read_only: true
+    network_mode: service:broker
+    volumes: [appkeys:/run/appkeys:ro]
+    depends_on:
+      db: {condition: service_healthy}
+      broker: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "python", "-B", "-c", "import json,urllib.request as u; assert json.load(u.urlopen('http://127.0.0.1:8000/health',timeout=2))['mqtt']"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  probe:
+    profiles: [test]
+    image: gtlab02-core:local
+    depends_on: {api: {condition: service_healthy}}
+    network_mode: service:broker
+    read_only: true
+    mem_limit: 160m
+    cpus: 0.5
+    volumes:
+      - mqkeys:/run/mqkeys:ro
+      - ./probe.py:/probe.py:ro
+    command: ["python","-Bu","/probe.py"]
+networks:
+  default:
+    internal: true
+volumes:
+  pgdata:
+  messages:
+  dbkeys:
+  mqkeys:
+  appkeys:
