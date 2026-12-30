@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "run_id": "RAIN-001",
+  "source_id": "sim-01",
+  "interval_seconds": 5,
+  "devices": [
+    {
+      "device_id": "SW-01",
+      "kind": "switch",
+      "location": "A1"
+    },
+    {
+      "device_id": "MT-01",
+      "kind": "meter",
+      "location": "B2"
+    },
+    {
+      "device_id": "WL-01",
+      "kind": "water",
+      "location": "B2"
+    }
+  ]
+}

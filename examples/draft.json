@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.0",
+  "run_id": "RAIN-001",
+  "source_id": "agent-01",
+  "incident_id": "INC-01",
+  "submission_id": "SUB-01",
+  "evidence": [
+    {
+      "source_id": "sim-01",
+      "event_id": "EV-001",
+      "checked_at": "2027-01-04T10:30:00+08:00",
+      "measurements": {
+        "voltage_v": 165.2
+      }
+    }
+  ],
+  "ranking_version": "v1",
+  "recommended_id": "P1",
+  "plans": [
+    {
+      "plan_id": "P1",
+      "trial_id": "T1",
+      "passed": true,
+      "steps": [
+        {
+          "device_id": "SW-01",
+          "target": "OPEN"
+        }
+      ],
+      "reason": "合成案例，通過模擬試算"
+    },
+    {
+      "plan_id": "P2",
+      "trial_id": "T2",
+      "passed": false,
+      "steps": [],
+      "reason": "模擬水位超標"
+    }
+  ]
+}

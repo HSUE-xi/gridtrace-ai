@@ -1,0 +1,77 @@
+{
+  "$defs": {
+    "Device": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,80}$",
+          "title": "Device Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "switch",
+            "meter",
+            "water"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "location": {
+          "pattern": "^[ABC][123]$",
+          "title": "Location",
+          "type": "string"
+        }
+      },
+      "required": [
+        "device_id",
+        "kind",
+        "location"
+      ],
+      "title": "Device",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "run_id": {
+      "pattern": "^[A-Za-z0-9_.-]{1,80}$",
+      "title": "Run Id",
+      "type": "string"
+    },
+    "source_id": {
+      "pattern": "^[A-Za-z0-9_.-]{1,80}$",
+      "title": "Source Id",
+      "type": "string"
+    },
+    "devices": {
+      "items": {
+        "$ref": "#/$defs/Device"
+      },
+      "maxItems": 1000,
+      "minItems": 1,
+      "title": "Devices",
+      "type": "array"
+    },
+    "interval_seconds": {
+      "default": 5,
+      "maximum": 3600,
+      "minimum": 1,
+      "title": "Interval Seconds",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "run_id",
+    "source_id",
+    "devices"
+  ],
+  "title": "Registration",
+  "type": "object"
+}

@@ -1,0 +1,144 @@
+{
+  "/api/v1/events": {
+    "total": 1,
+    "items": [
+      {
+        "schema_version": "1.0",
+        "run_id": "RAIN-001",
+        "source_id": "sim-01",
+        "event_id": "EV-001",
+        "incident_id": "INC-01",
+        "device_id": "MT-01",
+        "event_type": "UNDERVOLTAGE",
+        "severity": "HIGH",
+        "occurred_at": "2027-01-04T02:30:00.000000+00:00",
+        "measurements": {
+          "voltage_v": 165.2,
+          "current_a": 32.8
+        },
+        "waveform_ref": null,
+        "id": "32384084-5f93-4d15-a0cb-ac795dad548f",
+        "received_at": "2027-01-04T02:30:00.000000+00:00",
+        "device_verified": true
+      }
+    ]
+  },
+  "/api/v1/incidents": {
+    "total": 1,
+    "items": [
+      {
+        "run_id": "RAIN-001",
+        "incident_id": "INC-01",
+        "event_count": 1
+      }
+    ]
+  },
+  "/api/v1/runs": {
+    "total": 1,
+    "items": [
+      {
+        "run_id": "RAIN-001",
+        "phase": "running"
+      }
+    ]
+  },
+  "/api/v1/runs/RAIN-001/devices": {
+    "total": 3,
+    "items": [
+      {
+        "device_id": "MT-01",
+        "kind": "meter",
+        "location": "B2"
+      },
+      {
+        "device_id": "SW-01",
+        "kind": "switch",
+        "location": "A1"
+      },
+      {
+        "device_id": "WL-01",
+        "kind": "water",
+        "location": "B2"
+      }
+    ]
+  },
+  "/api/v1/runs/RAIN-001/locations": {
+    "total": 9,
+    "items": [
+      {
+        "location": "A1",
+        "devices": [
+          "SW-01"
+        ]
+      },
+      {
+        "location": "A2",
+        "devices": []
+      },
+      {
+        "location": "A3",
+        "devices": []
+      },
+      {
+        "location": "B1",
+        "devices": []
+      },
+      {
+        "location": "B2",
+        "devices": [
+          "MT-01",
+          "WL-01"
+        ]
+      },
+      {
+        "location": "B3",
+        "devices": []
+      },
+      {
+        "location": "C1",
+        "devices": []
+      },
+      {
+        "location": "C2",
+        "devices": []
+      },
+      {
+        "location": "C3",
+        "devices": []
+      }
+    ]
+  },
+  "/api/v1/runs/RAIN-001/device-status": {
+    "total": 2,
+    "items": [
+      {
+        "device_id": "MT-01",
+        "status": "ONLINE",
+        "last_seen_at": "2027-01-04T02:30:00.000000+00:00",
+        "last_measurement": {
+          "voltage_v": 165.2,
+          "current_a": 32.8
+        },
+        "measured_at": "2027-01-04T02:30:00.000000+00:00"
+      },
+      {
+        "device_id": "WL-01",
+        "status": "ONLINE",
+        "last_seen_at": "2027-01-04T02:30:00.000000+00:00",
+        "last_measurement": null,
+        "measured_at": null
+      }
+    ]
+  },
+  "/api/v1/runs/RAIN-001/connectivity-summary": {
+    "phase": "running",
+    "source_down": false,
+    "counts": {
+      "ONLINE": 2
+    }
+  },
+  "/api/v1/runs/RAIN-001/connectivity-logs": {
+    "total": 0,
+    "items": []
+  }
+}
