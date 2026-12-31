@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import socket
 import struct
+import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Protocol
 
@@ -23,6 +24,8 @@ import httpx
 DEFAULT_TOPIC_EVENTS = "gridtrace/v1/simulator/events"
 DEFAULT_TOPIC_HEARTBEAT = "gridtrace/v1/simulator/heartbeat"
 DEFAULT_HTTP_TIMEOUT_S = 5.0
+MAX_MQTT_TOPIC_BYTES = 65535
+MAX_MQTT_PAYLOAD_BYTES = 262144
 
 
 def _utc_now_rfc3339() -> str:
@@ -49,9 +52,29 @@ def _encode_remaining_length(length: int) -> bytes:
     return bytes(out)
 
 
-def _read_exact(sock: socket.socket, n: int) -> bytes:
+def _validate_mqtt_topic(topic: str) -> bytes:
+    if not isinstance(topic, str) or not topic:
+        raise ValueError("MQTT topic 不可為空字串。")
+    if any(ch in topic for ch in ("+", "#", "\x00")):
+        raise ValueError("MQTT 發布 topic 不可包含萬用字元（+ / #）或 NUL。")
+    raw = topic.encode("utf-8")
+    if len(raw) > MAX_MQTT_TOPIC_BYTES:
+        raise ValueError(f"MQTT topic 長度超出上限（{len(raw)} > {MAX_MQTT_TOPIC_BYTES} bytes）。")
+    return raw
+
+
+def _remaining_timeout(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("MQTT 連線或確認逾時。")
+    return remaining
+
+
+def _read_exact(sock: socket.socket, n: int, deadline: float | None = None) -> bytes:
     buf = bytearray()
     while len(buf) < n:
+        if deadline is not None:
+            sock.settimeout(_remaining_timeout(deadline))
         chunk = sock.recv(n - len(buf))
         if not chunk:
             raise ConnectionError("MQTT Broker 提前關閉連線。")
@@ -59,11 +82,11 @@ def _read_exact(sock: socket.socket, n: int) -> bytes:
     return bytes(buf)
 
 
-def _read_remaining_length(sock: socket.socket) -> int:
+def _read_remaining_length(sock: socket.socket, deadline: float | None = None) -> int:
     multiplier = 1
     value = 0
     for _ in range(4):
-        encoded = _read_exact(sock, 1)[0]
+        encoded = _read_exact(sock, 1, deadline=deadline)[0]
         value += (encoded & 127) * multiplier
         if (encoded & 128) == 0:
             return value
@@ -129,30 +152,50 @@ class MqttQoS1Publisher:
 
     def publish_json(self, topic: str, payload: dict[str, Any], qos: int = 1) -> None:
         """連線至 MQTT Broker，以指定 QoS 發佈 JSON 訊息並於 QoS 1 時確認 PUBACK。"""
-        data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        _validate_mqtt_topic(topic)
+        data = json.dumps(
+            payload,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+        if len(data) > MAX_MQTT_PAYLOAD_BYTES:
+            raise ValueError(
+                f"MQTT JSON payload 超過契約上限（{len(data)} > {MAX_MQTT_PAYLOAD_BYTES} bytes）。"
+            )
         packet_id = self._next_packet_id()
+        deadline = time.monotonic() + self.timeout_s
 
-        with socket.create_connection((self.host, self.port), timeout=self.timeout_s) as sock:
-            sock.settimeout(self.timeout_s)
+        with socket.create_connection(
+            (self.host, self.port), timeout=_remaining_timeout(deadline)
+        ) as sock:
+            sock.settimeout(_remaining_timeout(deadline))
             sock.sendall(self._build_connect_packet())
 
-            # 等待 CONNACK (0x20, remaining length 2, ack_flags, return_code)
-            header = _read_exact(sock, 1)[0]
-            rem_len = _read_remaining_length(sock)
-            connack = _read_exact(sock, rem_len)
-            if header != 0x20 or len(connack) < 2:
-                raise ConnectionError("收到無效的 MQTT CONNACK 封包。")
+            # 嚴格驗證 CONNACK (0x20, Remaining Length == 2, ack_flags, return_code)
+            header = _read_exact(sock, 1, deadline=deadline)[0]
+            rem_len = _read_remaining_length(sock, deadline=deadline)
+            if header != 0x20 or rem_len != 2:
+                raise ConnectionError(
+                    f"收到無效的 MQTT CONNACK 標頭或長度（header=0x{header:02x}, len={rem_len}）。"
+                )
+            connack = _read_exact(sock, 2, deadline=deadline)
+            if connack[0] not in (0, 1):
+                raise ConnectionError(f"收到無效的 MQTT CONNACK flags（0x{connack[0]:02x}）。")
             if connack[1] != 0:
                 raise PermissionError(f"MQTT Broker 拒絕連線（return code={connack[1]}）。")
 
+            sock.settimeout(_remaining_timeout(deadline))
             sock.sendall(self._build_publish_packet(topic, data, packet_id, qos))
 
             if qos == 1:
-                pub_header = _read_exact(sock, 1)[0]
-                pub_rem = _read_remaining_length(sock)
-                puback = _read_exact(sock, pub_rem)
-                if (pub_header & 0xF0) != 0x40 or len(puback) != 2:
-                    raise ConnectionError("收到無效的 MQTT PUBACK 封包。")
+                pub_header = _read_exact(sock, 1, deadline=deadline)[0]
+                pub_rem = _read_remaining_length(sock, deadline=deadline)
+                if pub_header != 0x40 or pub_rem != 2:
+                    raise ConnectionError(
+                        f"收到無效的 MQTT PUBACK 標頭或長度（header=0x{pub_header:02x}, len={pub_rem}）。"
+                    )
+                puback = _read_exact(sock, 2, deadline=deadline)
                 ack_id = struct.unpack("!H", puback)[0]
                 if ack_id != packet_id:
                     raise ConnectionError(
@@ -160,6 +203,7 @@ class MqttQoS1Publisher:
                     )
 
             # 乾淨斷線 DISCONNECT (0xE0, 0x00)
+            sock.settimeout(_remaining_timeout(deadline))
             sock.sendall(b"\xE0\x00")
 
 
@@ -196,6 +240,13 @@ class BackendAuthClient:
             "/auth/login",
             json={"username": username, "password": password},
         )
+        if resp.status_code in (404, 405):
+            raise httpx.HTTPStatusError(
+                f"後端不支援 Phase 4 認證端點 /api/v1/auth/login（HTTP {resp.status_code}），"
+                "請確認後端版本是否已合併 Phase 4。",
+                request=resp.request,
+                response=resp,
+            )
         if resp.status_code != 200:
             raise httpx.HTTPStatusError(
                 f"後端登入失敗（HTTP {resp.status_code}）。",
@@ -213,20 +264,24 @@ class BackendAuthClient:
             "expires_in": data.get("expires_in"),
         }
 
-    def logout(self) -> None:
-        """呼叫 POST /api/v1/auth/logout 撤銷工作階段並立即清除記憶體 token。"""
+    def logout(self) -> bool:
+        """呼叫 POST /api/v1/auth/logout 撤銷工作階段並立即清除記憶體 token。
+
+        回傳 True 表示後端確認撤銷（HTTP 2xx）；False 表示撤銷請求失敗（本地 token 已清除）。
+        """
         token = self._access_token
         self._access_token = None
         if not token:
-            return
+            return True
         try:
-            self._client.post(
+            resp = self._client.post(
                 "/auth/logout",
                 headers={"Authorization": f"Bearer {token}"},
             )
+            return 200 <= resp.status_code < 300
         except httpx.HTTPError:
-            # 清除本機 token 為最高優先，登出網路錯誤不再向上拋出覆蓋原例外
-            pass
+            # 清除本機 token 為最高優先，登出網路錯誤不覆蓋呼叫端原例外
+            return False
 
     def register_devices(self, run_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         resp = self._client.post(
@@ -281,10 +336,19 @@ def build_rain002_bundle(
     incident_id: str = "INC-02",
     interval_seconds: int = 5,
     sequence: int = 1,
+    event_ids: tuple[str, str] | None = None,
+    occurred_at: str | None = None,
     timestamp_fn: Callable[[], str] = _utc_now_rfc3339,
 ) -> dict[str, Any]:
     """產生對齊 examples/v0.2 之 RAIN-002 註冊清單、兩筆告警事件與心跳 payload（合成模擬值）。"""
-    ts = timestamp_fn()
+    ts = occurred_at if occurred_at is not None else timestamp_fn()
+    if event_ids is not None:
+        ev1_id, ev2_id = event_ids
+    elif run_id == "RAIN-002":
+        ev1_id, ev2_id = "EV-201", "EV-202"
+    else:
+        safe_prefix = "".join(ch for ch in run_id.upper() if ch.isalnum() or ch == "-")[:24] or "RUN"
+        ev1_id, ev2_id = f"EV-{safe_prefix}-01", f"EV-{safe_prefix}-02"
     register = {
         "schema_version": "1.0",
         "run_id": run_id,
@@ -303,7 +367,7 @@ def build_rain002_bundle(
             "schema_version": "1.0",
             "run_id": run_id,
             "source_id": source_id,
-            "event_id": "EV-201",
+            "event_id": ev1_id,
             "incident_id": incident_id,
             "device_id": "MT-01",
             "event_type": "UNDERVOLTAGE",
@@ -316,7 +380,7 @@ def build_rain002_bundle(
             "schema_version": "1.0",
             "run_id": run_id,
             "source_id": source_id,
-            "event_id": "EV-202",
+            "event_id": ev2_id,
             "incident_id": incident_id,
             "device_id": "WL-01",
             "event_type": "HIGH_WATER",
@@ -364,15 +428,23 @@ class Rain002PublisherService:
         bundle: dict[str, Any] | None = None,
         context_payload: dict[str, Any] | None = None,
         query_after: bool = True,
+        heartbeat_rounds: int = 1,
+        heartbeat_interval_s: float = 0.0,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        timestamp_fn: Callable[[], str] = _utc_now_rfc3339,
     ) -> dict[str, Any]:
         """登入 → 註冊設備 → (選填)同步上下文 → 發送告警與心跳 → (選填)查回確認 → 登出。"""
+        if heartbeat_rounds < 1:
+            raise ValueError("heartbeat_rounds 必須 >= 1。")
         data = bundle if bundle is not None else build_rain002_bundle()
         run_id = str(data["register"]["run_id"])
         summary: dict[str, Any] = {
             "run_id": run_id,
             "events_published": 0,
             "heartbeat_published": False,
+            "heartbeats_sent": 0,
             "context_synced": False,
+            "logout_ok": False,
             "is_simulated": True,
         }
 
@@ -388,13 +460,23 @@ class Rain002PublisherService:
                 self._mqtt.publish_json(self._events_topic, ev, qos=1)
                 summary["events_published"] += 1
 
-            self._mqtt.publish_json(self._heartbeat_topic, data["heartbeat"], qos=1)
-            summary["heartbeat_published"] = True
+            base_hb = dict(data["heartbeat"])
+            start_seq = int(base_hb.get("sequence", 1))
+            for idx in range(heartbeat_rounds):
+                hb_msg = dict(base_hb)
+                hb_msg["sequence"] = start_seq + idx
+                if idx > 0:
+                    hb_msg["sent_at"] = timestamp_fn()
+                    if heartbeat_interval_s > 0:
+                        sleep_fn(heartbeat_interval_s)
+                self._mqtt.publish_json(self._heartbeat_topic, hb_msg, qos=1)
+                summary["heartbeats_sent"] += 1
+            summary["heartbeat_published"] = summary["heartbeats_sent"] > 0
 
             if query_after:
                 summary["incidents"] = self._backend.get_incidents(run_id)
                 summary["connectivity_summary"] = self._backend.get_connectivity_summary(run_id)
         finally:
-            self._backend.logout()
+            summary["logout_ok"] = self._backend.logout()
 
         return summary

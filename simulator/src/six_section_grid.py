@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import math
 from copy import deepcopy
 from datetime import datetime, timezone
 from itertools import count
@@ -161,8 +162,8 @@ class SixSectionGrid:
 
     def set_load_scale(self, scale: float) -> None:
         """設定全域負載倍率（供高負載正常測試或復電超限驗證使用）。"""
-        if scale <= 0:
-            raise ValueError(f"負載倍率必須大於 0，收到：{scale}")
+        if not math.isfinite(scale) or scale <= 0:
+            raise ValueError(f"負載倍率必須為大於 0 的有限數值，收到：{scale}")
         self._load_scale = float(scale)
         self._needs_rebuild = True
         self._rebuild_opendss_model()
@@ -176,8 +177,8 @@ class SixSectionGrid:
         )
         if asset_id not in valid_ids:
             raise KeyError(f"找不到設備 '{asset_id}'，無法覆寫額定電流。")
-        if rated_current_a <= 0:
-            raise ValueError(f"額定電流必須大於 0，收到：{rated_current_a}")
+        if not math.isfinite(rated_current_a) or rated_current_a <= 0:
+            raise ValueError(f"額定電流必須為大於 0 的有限數值，收到：{rated_current_a}")
         self._rated_current_overrides[asset_id] = float(rated_current_a)
         self._needs_rebuild = True
         self._rebuild_opendss_model()

@@ -301,10 +301,16 @@ class V02ContractAdapter:
             ctx = self._mapping["default_context"]
             water_dev = ctx["water_device_id"]
             water_loc = self._device_to_asset.get(water_dev, {}).get("location")
-            high_water_triggered = any(
-                ev.measurements.water_m is not None and float(ev.measurements.water_m) >= water_threshold
+            water_evidences = [
+                float(ev.measurements.water_m)
                 for ev in request.evidence
-            )
+                if ev.measurements.water_m is not None
+            ]
+            # B5：若呼叫端未提供水位證據，一律沿用同版 context 的水位狀態作為安全底線，避免漏填繞過淹水禁令
+            if water_evidences:
+                high_water_triggered = any(w >= water_threshold for w in water_evidences)
+            else:
+                high_water_triggered = float(ctx.get("water_m", 0.0)) >= water_threshold
             if high_water_triggered and water_loc is not None:
                 for dev_id in self._switch_devices:
                     if self._device_to_asset[dev_id].get("location") == water_loc:
@@ -507,6 +513,8 @@ class V02ContractAdapter:
             try:
                 self._grid.set_switch_state(asset_id, target_closed)
                 telemetry = self._grid.solve_and_measure()
+                if not telemetry.converged:
+                    raise HTTPException(503, "OpenDSS 潮流未收斂，無法確認開關操作結果，已還原狀態。")
                 actual_closed = telemetry.switch_states[asset_id]
                 actual_literal = _bool_to_switch_literal(actual_closed)
                 status = "SUCCEEDED" if actual_literal == command.target else "FAILED"
@@ -584,6 +592,8 @@ class V02ContractAdapter:
 
             # 將 OpenDSS 標么值 (pu) 換算為 v0.2 範例約定之低壓側等效伏特值（基準 220 V）
             nominal_v = float(self._mapping.get("nominal_low_voltage_v", 220.0))
+            min_v_limit = float(self._mapping.get("voltage_check_min_v", 209.0))
+            max_v_limit = float(self._mapping.get("voltage_check_max_v", 231.0))
             meter_devices = [
                 dev_id for dev_id, meta in self._device_to_asset.items() if meta["kind"] == "meter"
             ]
@@ -595,8 +605,17 @@ class V02ContractAdapter:
                     not math.isfinite(float(v)) or float(v) <= 1e-3 for v in phase_map.values()
                 ):
                     raise HTTPException(503, f"電表節點 {dev_id} ({bus_name}) 存在缺相或非有限電壓量測。")
-                if len(phase_map) < 3:
-                    raise HTTPException(503, f"電表節點 {dev_id} ({bus_name}) 相別量測不完整。")
+                if len(phase_map) < 3 or not {"A", "B", "C"}.issubset(set(phase_map.keys())):
+                    raise HTTPException(503, f"電表節點 {dev_id} ({bus_name}) 相別量測不完整（缺少 A/B/C 相）。")
+                # B9：逐相檢查上下限（含過壓），避免 min_phase 掩蓋單相過壓（例如 220/220/240 V）
+                for phase_label, p_pu in phase_map.items():
+                    p_v = float(p_pu) * nominal_v
+                    if p_v < min_v_limit or p_v > max_v_limit:
+                        raise HTTPException(
+                            503,
+                            f"電表節點 {dev_id} ({bus_name}) {phase_label}相電壓越限："
+                            f"{p_v:.2f} V（允許範圍 {min_v_limit:.1f}–{max_v_limit:.1f} V）。",
+                        )
                 pu = telemetry.bus_voltages_pu.get(bus_name)
                 if pu is None or not math.isfinite(float(pu)):
                     raise HTTPException(503, f"電表節點 {dev_id} ({bus_name}) 缺少有效電壓量測。")

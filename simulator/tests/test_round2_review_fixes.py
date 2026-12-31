@@ -253,7 +253,14 @@ def test_trial_id_length_bounded_and_path_safe_id_validation() -> None:
                 "request_id": req_id,
                 "state_version": 11,
                 "excluded_devices": [],
-                "evidence": [],
+                "evidence": [
+                {
+                    "source_id": "sim-01",
+                    "event_id": "EV-301",
+                    "checked_at": "2027-01-04T02:30:03Z",
+                    "measurements": {"water_m": 0.35},
+                }
+            ],
             },
         )
         assert resp.status_code == 200
@@ -328,7 +335,14 @@ def test_s3_fault_never_closes_sw02() -> None:
             "request_id": "REQ-S3-NO-TIE",
             "state_version": adapter.state_version,
             "excluded_devices": [],
-            "evidence": [],
+            "evidence": [
+                {
+                    "source_id": "sim-01",
+                    "event_id": "EV-301",
+                    "checked_at": "2027-01-04T02:30:03Z",
+                    "measurements": {"water_m": 0.35},
+                }
+            ],
         },
     )
     assert resp.status_code == 200

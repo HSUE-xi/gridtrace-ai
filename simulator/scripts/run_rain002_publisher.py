@@ -33,6 +33,8 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="僅輸出將送出之 JSON payload，不連線")
     parser.add_argument("--run-id", default="RAIN-002", help="批次識別碼（預設 RAIN-002）")
     parser.add_argument("--no-query", action="store_true", help="發送後不查詢 incidents / connectivity")
+    parser.add_argument("--heartbeat-rounds", type=int, default=1, help="連續發送心跳次數（預設 1）")
+    parser.add_argument("--heartbeat-interval", type=float, default=5.0, help="心跳間隔秒數（預設 5.0）")
     args = parser.parse_args()
 
     bundle = build_rain002_bundle(run_id=args.run_id)
@@ -65,8 +67,20 @@ def main() -> int:
             password=sim_password,
             bundle=bundle,
             query_after=not args.no_query,
+            heartbeat_rounds=args.heartbeat_rounds,
+            heartbeat_interval_s=args.heartbeat_interval,
         )
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    # 僅輸出驗收摘要欄位，避免列印完整後端回應本文
+    safe_summary = {
+        "run_id": summary["run_id"],
+        "events_published": summary["events_published"],
+        "heartbeats_sent": summary["heartbeats_sent"],
+        "context_synced": summary["context_synced"],
+        "logout_ok": summary["logout_ok"],
+        "is_simulated": summary["is_simulated"],
+        "query_checked": not args.no_query,
+    }
+    print(json.dumps(safe_summary, ensure_ascii=False, indent=2))
     return 0
 
 

@@ -187,18 +187,46 @@ class RuleBasedFaultLocator:
                     f"（倍率 {current_a / threshold_a:.2f}x{ratio_note}）"
                 )
 
-        # 狀況 1：無任何開關超過故障門檻 -> 判定正常
+        # 狀況 1：無任何開關超過故障門檻 -> 檢查量測覆蓋率，避免部分缺測被誤判為高信心正常
         if not triggered_switches:
+            missing_non_tie = [
+                sw_id
+                for sw_id in self._switch_order
+                if not bool(self._switches_by_id[sw_id].get("is_tie", False))
+                and bool(effective_switch_states.get(sw_id, False))
+                and sw_id not in currents
+            ]
             max_sw_id = None
             max_i = -1.0
             for sw_id in self._switch_order:
-                val = currents.get(sw_id, 0.0)
+                if sw_id not in currents:
+                    continue
+                val = currents[sw_id]
                 if val > max_i:
                     max_i = val
                     max_sw_id = sw_id
             if max_sw_id is not None:
                 evidence.append(
                     f"最大監測電流位於開關 {max_sw_id}（{max_i:.2f} A < 門檻 {thresholds_used[max_sw_id]:.2f} A）。"
+                )
+            if missing_non_tie:
+                evidence.append(
+                    f"以下閉合非聯絡開關缺少電流量測值：{', '.join(missing_non_tie)}。"
+                )
+                return LocateResult(
+                    site_id=site_id,
+                    is_fault_detected=False,
+                    suspected_asset_id=None,
+                    confidence=0.4,
+                    status="unresolved",
+                    evidence=evidence,
+                    reasons=[
+                        f"雖已收測開關皆未越限，但缺少關鍵開關量測（{', '.join(missing_non_tie)}），"
+                        "無法排除未監測區段故障，回報為 unresolved。"
+                    ],
+                    fault_type_candidates=[],
+                    triggered_switches=[],
+                    is_simulated=self._is_simulated,
                 )
             return LocateResult(
                 site_id=site_id,

@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -184,8 +185,8 @@ class IEEE13Grid:
 
     def set_load_scale(self, scale: float) -> None:
         """設定全域負載倍率（透過 OpenDSS LoadMult 調整）。"""
-        if scale <= 0:
-            raise ValueError(f"負載倍率必須大於 0，收到：{scale}")
+        if not math.isfinite(scale) or scale <= 0:
+            raise ValueError(f"負載倍率必須為大於 0 的有限數值，收到：{scale}")
         self._load_scale = float(scale)
         self._ensure_model_loaded()
         dss.Solution.LoadMult(self._load_scale)
