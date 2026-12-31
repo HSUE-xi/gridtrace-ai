@@ -11,6 +11,7 @@ from models import Registration, ID
 from storage import Store, meta, events, runs, logs, event_view
 from state import stamp
 from receiver import receiver
+from phase3 import draft_router
 
 
 def paging(limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
@@ -179,6 +180,7 @@ def make_app(db, mqtt_enabled=False):
     def control(run_id: str, action: Literal["pause", "resume", "end"]):
         return {"phase": db.advance(run_id, action)["phase"]}
 
+    api.include_router(draft_router(db))
     app.include_router(api)
     return app
 

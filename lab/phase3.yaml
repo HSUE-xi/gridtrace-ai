@@ -1,0 +1,10 @@
+services:
+  dbseed:
+    image: gtlab03-core:local
+  mqttseed:
+    image: gtlab03-core:local
+  api:
+    image: gtlab03-core:local
+  probe:
+    image: gtlab03-core:local
+    command: ["python","-Bu","/app/phase3probe.py"]

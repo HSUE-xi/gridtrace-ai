@@ -1,6 +1,6 @@
 # GridTrace AI｜v0.2 開發基準版
 
-先讀 [團隊技術規格](CONTRACT.md)，再依 [各組 JSON 索引](examples/v0.2/README.md) 串接 RAIN-002。前端可直接用 [實際查詢樣本](examples/v0.2/responses.json)。[OpenAPI](openapi.json) 僅列出已實作的 Phase 1、2，後端程式版號仍為 v0.1。模型、試算、Agent、審核與執行範例供假服務使用。舊版 RAIN-001 保留作回歸測試。
+先讀 [團隊技術規格](CONTRACT.md) 與 [Phase 3 串接及測試](PHASE3.md)。[OpenAPI](openapi.json) 包含 Phase 1～3 後端。請使用 [v0.2 範例](examples/v0.2/README.md) 的 RAIN-002 與 [查詢樣本](examples/v0.2/responses.json)。模型、模擬器、Agent 由外部服務提供。人工審核與執行尚未開放。舊版 RAIN-001 保留作回歸測試。
 
 ## 本機執行
 

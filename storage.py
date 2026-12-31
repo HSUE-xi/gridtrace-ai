@@ -26,6 +26,18 @@ errors = Table("ingestion_errors", meta, Column("id", Integer, primary_key=True)
 conflicts = Table("event_conflicts", meta, Column("id", Integer, primary_key=True),
                   Column("original_id", String), Column("payload", JSON), Column("at", String))
 
+drafts = Table("agent_drafts", meta,
+               Column("draft_id", String, primary_key=True),
+               Column("run_id", String, nullable=False), Column("incident_id", String, nullable=False),
+               Column("submission_id", String, nullable=False),
+               Column("version", Integer, nullable=False), Column("status", String, nullable=False),
+               Column("dependencies", JSON, nullable=False), Column("payload", JSON, nullable=False),
+               UniqueConstraint("run_id", "incident_id", "submission_id"),
+               UniqueConstraint("run_id", "incident_id", "version"))
+trials = Table("trial_results", meta,
+               Column("run_id", String, primary_key=True), Column("incident_id", String, primary_key=True),
+               Column("trial_id", String, primary_key=True), Column("result", JSON, nullable=False))
+
 
 def snapshot(c, rid, required=True):
     s = c.scalar(select(runs.c.snapshot).where(runs.c.run_id == rid))
@@ -37,6 +49,12 @@ def snapshot(c, rid, required=True):
 def save(c, rid, s, now, beat=None):
     for device, status in tick(s, now, beat):
         c.execute(insert(logs).values(run_id=rid, device_id=device, status=status, at=stamp(now)))
+    offline = {k for k, v in s["states"].items() if v == "OFFLINE"}
+    if offline or s["down"] or s["phase"] == "ended":
+        active = select(drafts).where(drafts.c.run_id == rid, drafts.c.status == "PENDING_REVIEW")
+        for row in c.execute(active).all():
+            if s["down"] or s["phase"] == "ended" or offline.intersection(row.dependencies):
+                c.execute(update(drafts).where(drafts.c.draft_id == row.draft_id).values(status="EXPIRED"))
     c.execute(update(runs).where(runs.c.run_id == rid).values(snapshot=s))
 
 
@@ -132,4 +150,9 @@ class Store:
             fields = {k: v for k, v in payload.items() if k in events.c}
             c.execute(insert(events).values(**fields, id=str(uuid.uuid4()), payload=payload,
                                            received_at=stamp(now), device_verified=verified))
+            if (verified and obj.incident_id and obj.event_type == "HIGH_WATER"
+                    and obj.measurements.get("water_m", 0) >= .8):
+                c.execute(update(drafts).where(drafts.c.run_id == rid,
+                          drafts.c.incident_id == obj.incident_id,
+                          drafts.c.status == "PENDING_REVIEW").values(status="EXPIRED"))
             return "created"

@@ -2,7 +2,7 @@
 
 各組可直接依本版平行開發。所有例子只用於本機合成電網，不連接真實設備。版本 v0.2 是協作文件版號。後端仍為 v0.1，沿用 HTTP /api/v1、MQTT v1、schema_version "1.0"。舊版 RAIN-001 測試仍有效，請勿混用兩輪 ID。
 
-**實作範圍**　Phase 1、2 可執行，詳見 [OpenAPI](openapi.json) 與 [環境說明](README.md)。Phase 3～7、容器、模型、試算及指令為約定介面，先用 JSON 做假服務。文件沒有授權操作任何實際電網。
+**實作範圍**　Phase 1、2 及 [Phase 3 後端](PHASE3.md) 已實作，詳見 [OpenAPI](openapi.json) 與 [環境說明](README.md)。Phase 4～7 和其他組服務仍以範例對接。文件沒有授權操作任何實際電網。
 
 ## 先跑同一輪 RAIN-002
 
@@ -59,9 +59,9 @@ Invoke-RestMethod "$api/runs/RAIN-002/connectivity-summary"
 - GET /events 可依 run_id、device_id、incident_id、event_type、severity、start、end、order=asc|desc 篩選，/events/{id} 用後端 UUID。GET /incidents 可依 run_id、device_id 查詢。GET /runs，及 /runs/{run_id}/ 下的 devices、devices/{device_id}、locations、device-status、connectivity-summary、connectivity-logs、incidents/{incident_id}、incidents/{incident_id}/events。
 - 現行 HTTP 回 200，找不到單筆 404，清單衝突或非法批次切換 409，輸入不符 422，錯誤讀 detail。現行 Schema 見 [註冊](examples/Registration.schema.json)、[事件](examples/Event.schema.json)、[心跳](examples/Heartbeat.schema.json)。
 
-## Phase 3｜模型、試算及 Agent 假服務
+## Phase 3｜模型、試算及 Agent 草稿管理
 
-以下路由皆待實作。依 [範例索引](examples/v0.2/README.md) 回固定內容即可。預設單次 HTTP 請求逾時 5 秒，缺少關鍵資料不得產生可執行方案。
+第 5 項提交及管理已在後端實作。第 1～4 項的上游服務可先依 [範例索引](examples/v0.2/README.md) 回固定內容。預設單次 HTTP 請求逾時 5 秒，缺少關鍵資料不得產生可執行方案。
 
 1. 模擬器透過 GET /runs/{run_id}/waveforms/{waveform_ref} 提供 model-request。Agent 轉交模型 POST /predict，回 model-result。測試訊號為 60 Hz、960 Hz 取樣，兩個等長的瞬時值陣列 voltage_v、current_a，時間遞增，16 點一週期，首版以單週期測串接。非訓練資料規格。找不到波形或模型逾時記 UNKNOWN，不捏造機率。
 2. 模型回 TREE、ANIMAL、NORMAL 機率，總和 1（誤差不超過 0.000001），confidence 取最大值。低於 0.60 或同分則 UNKNOWN。缺波形跳過模型。淹水由獨立情境規則判斷。
