@@ -84,7 +84,24 @@ def test_v02_trial_runs_opendss_excludes_blocked_and_preserves_state() -> None:
     before_switches = app.state.grid.get_switch_states().copy()
     before_version = app.state.v02_adapter.state_version
 
-    payload = _make_trial_payload(excluded_devices=[])
+    # 正常水位（無淹水證據、無排除清單）時，P1 應通過 OpenDSS 潮流試算
+    payload = {
+        **_make_trial_payload(excluded_devices=[]),
+        "evidence": [
+            {
+                "source_id": "sim-01",
+                "event_id": "EV-201",
+                "checked_at": "2027-01-04T02:30:03Z",
+                "measurements": {"voltage_v": 165.2, "current_a": 32.8},
+            },
+            {
+                "source_id": "sim-01",
+                "event_id": "EV-202",
+                "checked_at": "2027-01-04T02:30:03Z",
+                "measurements": {"water_m": 0.35},
+            },
+        ],
+    }
     resp = client.post("/api/v1/trials", json=payload)
     assert resp.status_code == 200
     data = resp.json()

@@ -172,7 +172,20 @@ def test_b5_verification_unknown_execution_404_and_no_future_timestamp() -> None
     }
     r_cmd = client.post("/api/v1/commands", json=cmd)
     assert r_cmd.status_code == 200
-    done_at = datetime.fromisoformat(r_cmd.json()["completed_at"].replace("Z", "+00:00"))
+    # 補齊 step 2 閉合 SW-02 恢復 MT-01 供電（未復電時 verification 會正確回 503）
+    r_cmd2 = client.post(
+        "/api/v1/commands",
+        json={
+            "run_id": "RAIN-002",
+            "execution_id": "X-TIME",
+            "command_id": "CMD-TIME-2",
+            "step": 2,
+            "device_id": "SW-02",
+            "target": "CLOSED",
+        },
+    )
+    assert r_cmd2.status_code == 200
+    done_at = datetime.fromisoformat(r_cmd2.json()["completed_at"].replace("Z", "+00:00"))
 
     r_ver = client.get("/api/v1/runs/RAIN-002/executions/X-TIME/verification")
     now_utc = datetime.now(timezone.utc)
@@ -323,4 +336,83 @@ def test_s3_fault_never_closes_sw02() -> None:
     assert plans["P1"]["passed"] is True
     assert not any(s["device_id"] == "SW-02" and s["target"] == "CLOSED" for s in plans["P1"]["steps"])
     assert {"device_id": "SW-03", "target": "OPEN"} in plans["P1"]["steps"]
+    # Round 3：末端隔離無轉供區段，不可虛報復電戶數或要求已隔離的 MT-01 電壓
+    assert plans["P1"]["restored_users"] == 0
+    assert plans["P1"]["critical_sites"] == 0
+    assert plans["P1"]["check"] is None
+
+
+def test_round3_b1_omitted_loading_pct_and_b2_water_evidence_auto_exclude_and_b6_loop() -> None:
+    """Round 3 回歸測試：省略 loading_pct 判不安全、水位證據自動排除 SW-03、閉環單出口過流仍 ambiguous。"""
+    from src.schemas import LineMeasurement, SwitchMeasurement
+
+    # B1：省略 loading_pct（依賴 Pydantic default=0.0）
+    grid = SixSectionGrid()
+    topo = grid.get_topology_spec()
+    plan = RestorationPlanner(grid).generate_plans("S1")[0]
+    snap = grid.solve_and_measure()
+    omitted_sw = {
+        sw_id: SwitchMeasurement(asset_id=sw_id, closed=m.closed, rated_current_a=m.rated_current_a)
+        for sw_id, m in snap.switch_measurements.items()
+    }
+    omitted_ln = {
+        ln_id: LineMeasurement(asset_id=ln_id, section_id=m.section_id, rated_current_a=m.rated_current_a)
+        for ln_id, m in snap.line_measurements.items()
+    }
+    bad_snap = snap.model_copy(
+        update={
+            "switch_measurements": omitted_sw,
+            "line_measurements": omitted_ln,
+            "bus_phase_voltages_pu": {
+                **snap.bus_phase_voltages_pu,
+                "b_s1_in": {"A": 0.0, "B": 0.0, "C": 0.0},
+                "b_s1_out": {"A": 0.0, "B": 0.0, "C": 0.0},
+            },
+        }
+    )
+    res_b1 = RestorationPlanner._build_evaluation_result(
+        plan=plan,
+        topology=topo,
+        telemetry=bad_snap,
+        v_min_limit=0.95,
+        v_max_limit=1.05,
+        loading_limit=100.0,
+        state_restored=True,
+    )
+    assert res_b1.is_safe is False
+    assert any("負載率缺失" in v for v in res_b1.violations)
+
+    # B2：呼叫端漏傳 excluded_devices，但 evidence 含 water_m=0.82 -> 服務端自動排除 SW-03
+    app = create_app()
+    adapter = app.state.v02_adapter
+    adapter._mapping["default_fault_section"] = "S2"
+    client = TestClient(app)
+    r_b2 = client.post(
+        "/api/v1/trials",
+        json={
+            "run_id": "RAIN-002",
+            "incident_id": "INC-02",
+            "request_id": "REQ-WATER-AUTO-EX",
+            "state_version": adapter.state_version,
+            "excluded_devices": [],
+            "evidence": [
+                {
+                    "source_id": "sim-01",
+                    "event_id": "EV-WL",
+                    "checked_at": "2027-01-04T02:30:03Z",
+                    "measurements": {"water_m": 0.82},
+                }
+            ],
+        },
+    )
+    assert r_b2.status_code == 200
+    assert all(p["passed"] is False for p in r_b2.json()["plans"])
+
+    # B6：雙電源閉環下僅 F1 出口過流，仍須判定 ambiguous
+    locator = RuleBasedFaultLocator(topo, load_fault_catalog())
+    all_closed = {sw["asset_id"]: True for sw in topo["switches"]}
+    currents = {sw_id: 50.0 for sw_id in all_closed}
+    currents["SW_F1_CB"] = 600.0
+    res_b6 = locator.locate_from_measurements(switch_currents_a=currents, switch_states=all_closed)
+    assert res_b6.status == "ambiguous"
 

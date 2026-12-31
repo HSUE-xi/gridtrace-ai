@@ -270,7 +270,10 @@ class RestorationPlanner:
 
             telemetry = self._grid.solve_and_measure()
         finally:
-            self._grid.restore_state(snapshot)
+            try:
+                self._grid.restore_state(snapshot)
+            except Exception as exc:
+                raise RuntimeError(f"復電試算結束後還原電網狀態失敗：{exc}") from exc
 
         # 驗證還原後四類狀態（開關、故障、負載倍率、額定電流覆寫）與試算前快照完全一致
         restored_snapshot = self._grid.snapshot_state()
@@ -561,8 +564,8 @@ class RestorationPlanner:
                     f"開關 {exp_sw_id} 缺少電流與負載率量測資料，無法確認安全。"
                 )
         for sw_id, sw_m in telemetry.switch_measurements.items():
-            if not math.isfinite(float(sw_m.loading_pct)):
-                violations.append(f"開關 {sw_id} 負載率為非有限值，量測異常。")
+            if "loading_pct" not in sw_m.model_fields_set or not math.isfinite(float(sw_m.loading_pct)):
+                violations.append(f"開關 {sw_id} 負載率缺失或為非有限值，量測異常。")
                 continue
             lp = float(sw_m.loading_pct)
             switch_loading_pct[sw_id] = lp
@@ -587,8 +590,8 @@ class RestorationPlanner:
                     f"線路 {exp_line_id} 缺少電流與負載率量測資料，無法確認安全。"
                 )
         for line_id, ln_m in telemetry.line_measurements.items():
-            if not math.isfinite(float(ln_m.loading_pct)):
-                violations.append(f"線路 {line_id} 負載率為非有限值，量測異常。")
+            if "loading_pct" not in ln_m.model_fields_set or not math.isfinite(float(ln_m.loading_pct)):
+                violations.append(f"線路 {line_id} 負載率缺失或為非有限值，量測異常。")
                 continue
             lp = float(ln_m.loading_pct)
             line_loading_pct[line_id] = lp

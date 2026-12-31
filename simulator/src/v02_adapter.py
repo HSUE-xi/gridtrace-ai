@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -295,6 +296,20 @@ class V02ContractAdapter:
             self._activate_grid()
             current_switches = self._grid.get_switch_states()
             excluded_set = set(request.excluded_devices)
+            # B2：服務端主動檢查 evidence 中水位是否達門檻，絕不單靠呼叫端記得填 excluded_devices
+            water_threshold = float(self._mapping.get("default_water_threshold_m", 0.8))
+            ctx = self._mapping["default_context"]
+            water_dev = ctx["water_device_id"]
+            water_loc = self._device_to_asset.get(water_dev, {}).get("location")
+            high_water_triggered = any(
+                ev.measurements.water_m is not None and float(ev.measurements.water_m) >= water_threshold
+                for ev in request.evidence
+            )
+            if high_water_triggered and water_loc is not None:
+                for dev_id in self._switch_devices:
+                    if self._device_to_asset[dev_id].get("location") == water_loc:
+                        excluded_set.add(dev_id)
+
             # 也將邏輯設備 ID 對應的內部開關名稱加入排除比對集合
             excluded_internal = {
                 self._device_to_asset[dev_id]["asset_id"]
@@ -417,20 +432,29 @@ class V02ContractAdapter:
                         )
                         for act in plan.all_actions
                     ]
+                    has_restored = len(plan.restored_assets) > 0
                     evaluated.append(
                         TrialPlanResult(
                             plan_id=plan_id,
                             trial_id=trial_id,
                             passed=True,
                             steps=steps,
-                            reason="OpenDSS 潮流試算通過（電壓 0.95–1.05 pu、負載率 <= 100%），避開禁用裝置",
-                            restored_users=int(sec_meta["restored_users"]),
-                            critical_sites=int(sec_meta["critical_sites"]),
+                            reason=(
+                                "OpenDSS 潮流試算通過（電壓 0.95–1.05 pu、負載率 <= 100%），避開禁用裝置"
+                                if has_restored
+                                else "末端故障區段已完成隔離且無轉供區段，維持聯絡開關開啟"
+                            ),
+                            restored_users=int(sec_meta["restored_users"]) if has_restored else 0,
+                            critical_sites=int(sec_meta["critical_sites"]) if has_restored else 0,
                             peak_load_pct=round(float(sim_res.max_loading_pct), 2),
-                            check=TrialCheck(
-                                device_id=meter_dev_id,
-                                min_voltage_v=min_v,
-                                max_voltage_v=max_v,
+                            check=(
+                                TrialCheck(
+                                    device_id=meter_dev_id,
+                                    min_voltage_v=min_v,
+                                    max_voltage_v=max_v,
+                                )
+                                if has_restored
+                                else None
                             ),
                         )
                     )
@@ -548,6 +572,16 @@ class V02ContractAdapter:
                 raise HTTPException(503, "OpenDSS 潮流未收斂，無法提供可信復電驗證快照。")
             switches = self._read_v02_switches()
 
+            # B5：檢核全網負載率不可過載或為非有限值，避免驗證快照掩蓋過載
+            max_loading_limit = float(
+                self._grid.get_topology_spec().get("limits", {}).get("max_loading_pct", 100.0)
+            )
+            if not math.isfinite(float(telemetry.max_loading_pct)) or float(telemetry.max_loading_pct) > max_loading_limit:
+                raise HTTPException(
+                    503,
+                    f"電網設備負載率異常或過載（{telemetry.max_loading_pct} % > {max_loading_limit} %），無法確認復電安全。",
+                )
+
             # 將 OpenDSS 標么值 (pu) 換算為 v0.2 範例約定之低壓側等效伏特值（基準 220 V）
             nominal_v = float(self._mapping.get("nominal_low_voltage_v", 220.0))
             meter_devices = [
@@ -556,8 +590,15 @@ class V02ContractAdapter:
             measurements: list[VerificationMeasurement] = []
             for dev_id in meter_devices:
                 bus_name = self._device_to_asset[dev_id]["asset_id"]
+                phase_map = telemetry.bus_phase_voltages_pu.get(bus_name)
+                if not phase_map or any(
+                    not math.isfinite(float(v)) or float(v) <= 1e-3 for v in phase_map.values()
+                ):
+                    raise HTTPException(503, f"電表節點 {dev_id} ({bus_name}) 存在缺相或非有限電壓量測。")
+                if len(phase_map) < 3:
+                    raise HTTPException(503, f"電表節點 {dev_id} ({bus_name}) 相別量測不完整。")
                 pu = telemetry.bus_voltages_pu.get(bus_name)
-                if pu is None:
+                if pu is None or not math.isfinite(float(pu)):
                     raise HTTPException(503, f"電表節點 {dev_id} ({bus_name}) 缺少有效電壓量測。")
                 measurements.append(
                     VerificationMeasurement(

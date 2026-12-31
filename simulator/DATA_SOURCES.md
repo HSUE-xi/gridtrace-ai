@@ -11,13 +11,14 @@
   - PyPI 套件：`opendssdirect.py==0.9.4`（底層 `dss-python-backend==0.14.5`）
   - 官方發布頁：<https://pypi.org/project/opendssdirect.py/0.9.4/>
   - 原始碼倉庫：<https://github.com/dss-extensions/OpenDSSDirect.py>
-  - 授權：BSD 3-Clause 開源授權
+  - 授權：依 PyPI 0.9.4 與上游 `LICENSE` 之自訂開源授權條款（再散布須保留原文通知）：<https://raw.githubusercontent.com/dss-extensions/OpenDSSDirect.py/master/LICENSE>
 - **選型理由**：原生支援三相不平衡配電網潮流與短路計算、純 Python 整合、免商業授權。不採用 IEEE 14-bus（輸電網案例）、MATPOWER（需 MATLAB/Octave）、pandapower/SimBench（轉換成本高且需重測既有驗證）。
 
 ## 2. IEEE 13-Bus 標準測試電網（計算正確性驗證）
 - **官方來源**：IEEE Power & Energy Society (PES) Test Feeders / EPRI OpenDSS 官方範例定義檔
   - 本機定義檔：[`data/ieee13/IEEE13Nodeckt.dss`](data/ieee13/IEEE13Nodeckt.dss)、[`data/ieee13/IEEELineCodes.DSS`](data/ieee13/IEEELineCodes.DSS)、[`data/ieee13/IEEE13Node_BusXY.csv`](data/ieee13/IEEE13Node_BusXY.csv)（詳細說明見 [`data/ieee13/README.md`](data/ieee13/README.md)）
   - IEEE PES 官方頁面：<https://cmte.ieee.org/pes-testfeeders/resources/>
+  - 授權通知保留說明：參考來源庫 `dss-extensions/electricdss-tst` 授權條款（<https://raw.githubusercontent.com/dss-extensions/electricdss-tst/master/License.txt>），再散布時應保留原授權與出處聲明。
 - **引用說明**：
   - W. H. Kersting, *"Radial Distribution Test Feeders,"* IEEE Power Engineering Society Winter Meeting, 2001.
 - **用途與限制**：
@@ -28,6 +29,7 @@
 - **官方來源**：台灣電力公司（Taipower）官網公開用電資訊（台灣官方公開資料）
   - 區域用電曲線 CSV：<https://www.taipower.com.tw/d006/loadGraph/loadGraph/data/loadareas.csv> → 本機存檔 [`data/taipower/loadareas_20261230.csv`](data/taipower/loadareas_20261230.csv)
   - 即時負載參數 JSON：<https://www.taipower.com.tw/d006/loadGraph/loadGraph/data/loadpara.json> → 本機存檔 [`data/taipower/loadpara_20261230.json`](data/taipower/loadpara_20261230.json)
+  - 開放資料宣告：<https://branch.taipower.com.tw/d102/xmdoc/cont?sq=&xsmsid=0M242581318415697143>
 - **下載日期與筆數**：**2026-12-30**，`00:00`～`18:50`（每 10 分鐘 1 筆，共 **114 筆**有效紀錄）。
 - **交叉核對結果**：`18:50` 四區域負載加總為 **`2,999.7` 萬瓩（`29,997 MW`）**，與 `loadpara_20261230.json` 內之 `curr_load: "2999.7"` **完全一致**。
 - **使用方式與模擬限制聲明**：

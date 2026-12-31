@@ -284,9 +284,9 @@ class RuleBasedFaultLocator:
             fault_type_hint=request.fault_type_hint,
         )
 
-        # 計算狀態與信心分數
+        # 計算狀態與信心分數（B6：只要當前拓樸存在雙電源閉環且有開關越限，一律標記 ambiguous）
         reasons: list[str] = []
-        loop_hit = bool(loop_ambiguous_switches & triggered_set)
+        loop_hit = bool(loop_ambiguous_switches) and bool(triggered_set)
         if loop_hit:
             status = "ambiguous"
             confidence = self._compute_confidence(
@@ -298,7 +298,7 @@ class RuleBasedFaultLocator:
             )
             reasons.append(
                 "偵測到雙電源閉環供電（聯絡開關閉合且多條饋線出口同時閉合），"
-                f"開關 {', '.join(sorted(loop_ambiguous_switches & triggered_set))} 的實際供電方向無法唯一確定，建議人工複核。"
+                f"相關開關 {', '.join(sorted(loop_ambiguous_switches))} 的實際供電方向無法唯一確定，建議人工複核。"
             )
         elif len(terminal_candidates) == 1:
             status = "fault_located"
