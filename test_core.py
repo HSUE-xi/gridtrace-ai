@@ -21,6 +21,8 @@ def core(tmp_path):
     clock = [1000]
     db = Store("sqlite:///" + (tmp_path / "data.db").as_posix(), lambda: clock[0])
     with TestClient(make_app(db)) as api:
+        from test_clients import service_clients
+        service_clients(api, db)
         yield api, db, clock
 
 

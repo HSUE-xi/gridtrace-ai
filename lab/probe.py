@@ -9,7 +9,11 @@ from threading import Event
 import httpx
 import paho.mqtt.client as mqtt
 
+import sys
+sys.path.insert(0, "/app")
+from identities import services
 api = httpx.Client(base_url="http://127.0.0.1:8000/api/v1/", trust_env=False, timeout=5)
+services(api)
 ready = Event()
 client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="gt-test-" + uuid.uuid4().hex[:10])
 client.username_pw_set("producer", Path("/run/mqkeys/producer").read_text())

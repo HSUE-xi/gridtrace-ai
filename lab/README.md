@@ -1,5 +1,7 @@
 # GridTrace AI 獨立整合環境
 
+Phase 4 請改用 [gtlab04 專用指令](../PHASE4.md)，以下為先前階段的測試。新版 Docker 映像會在空白測試庫建立合成身分，另使用 testusers 專用憑證卷。
+
 從 gridtrace-ai 目錄執行，固定使用 Docker Desktop 的 desktop-linux 和 Compose 專案 gtlab02。只在確認該名稱和資料卷屬於這個測試環境後重用。未對主機發布連接埠。
 
 ## 首次啟動

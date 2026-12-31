@@ -1,4 +1,6 @@
 services:
+  authseed:
+    image: gtlab03-core:local
   dbseed:
     image: gtlab03-core:local
   mqttseed:

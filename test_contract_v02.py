@@ -19,6 +19,8 @@ def capture(path):
     db = Store("sqlite:///" + path.as_posix(), lambda: clock[0])
     base = "/api/v1/runs/RAIN-002"
     with TestClient(make_app(db)) as api:
+        from test_clients import service_clients
+        service_clients(api, db)
         api.post(base + "/devices", json=fixture("register")).raise_for_status()
         for name in ("event", "water", "heartbeat"):
             topic = HEART if name == "heartbeat" else EVENT

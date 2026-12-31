@@ -40,6 +40,8 @@ try:
     assert ready.wait(5)
     with httpx.Client(base_url="http://127.0.0.1:8000/api/v1/", timeout=6, trust_env=False) as api:
         print("batch", rid)
+        from identities import services
+        services(api)
         reg = sample("register")
         reg["interval_seconds"] = 10
         api.post(base + "/devices", json=reg).raise_for_status()

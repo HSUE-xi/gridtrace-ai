@@ -3,7 +3,8 @@ from datetime import datetime
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from auth import allow
 from pydantic import AwareDatetime, Field
 from sqlalchemy import select, insert, update, func
 
@@ -72,7 +73,7 @@ class Submission(Case):
 class Review(Submission):
     draft_id: ID
     version: int
-    status: Literal["PENDING_REVIEW", "SUPERSEDED", "EXPIRED", "NO_FEASIBLE_PLAN"]
+    status: Literal["PENDING_REVIEW", "SUPERSEDED", "EXPIRED", "NO_FEASIBLE_PLAN", "STANDBY", "RETURNED"]
 
 
 class History(Base):
@@ -177,7 +178,7 @@ def draft_router(db):
     case = "/runs/{run_id}/incidents/{incident_id}"
     collection = case + "/drafts"
 
-    @router.put("/runs/{run_id}/context")
+    @router.put("/runs/{run_id}/context", dependencies=[Depends(allow("simulator"))])
     def observe(run_id: ID, body: Context):
         """Import a simulator snapshot, without changing any switch."""
         require(run_id == body.run_id, "RUN_MISMATCH")
@@ -211,7 +212,8 @@ def draft_router(db):
             save(c, run_id, s, db.clock())
             return {"state_version": body.state_version, "expired": expired}
 
-    @router.post(collection, status_code=201, response_model=Review, responses={200: {"model": Review}})
+    @router.post(collection, status_code=201, response_model=Review, responses={200: {"model": Review}},
+                 dependencies=[Depends(allow("agent"))])
     def submit(run_id: ID, incident_id: ID, body: Submission, response: Response):
         require((body.run_id, body.incident_id) == (run_id, incident_id), "CASE_MISMATCH")
         payload = body.model_dump(mode="json")

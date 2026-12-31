@@ -1,0 +1,12 @@
+services:
+  authseed:
+    image: gtlab04-core:local
+  dbseed:
+    image: gtlab04-core:local
+  mqttseed:
+    image: gtlab04-core:local
+  api:
+    image: gtlab04-core:local
+  probe:
+    image: gtlab04-core:local
+    command: ["python","-Bu","/app/phase4probe.py"]

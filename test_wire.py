@@ -63,6 +63,8 @@ def test_wire(tmp_path, monkeypatch):
                         if server.started:
                             break
                         time.sleep(.02)
+                    from test_clients import service_clients
+                    service_clients(api, db)
                     api.post("runs/RAIN-001/devices", json=reg).raise_for_status()
                     acks, reads, expected = [], [], {}
                     start = time.monotonic()

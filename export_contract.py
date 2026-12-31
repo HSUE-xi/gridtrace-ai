@@ -18,6 +18,8 @@ if __name__ == "__main__":
         db = Store("sqlite:///" + (Path(folder) / "samples.db").as_posix(), lambda: 1799029800)
         app = make_app(db)
         with TestClient(app) as api:
+            from test_clients import service_clients
+            service_clients(api, db)
             base = "/api/v1/runs/RAIN-001"
             api.post(base + "/devices", content=Path("examples/register.json").read_bytes(),
                      headers={"Content-Type": "application/json"}).raise_for_status()

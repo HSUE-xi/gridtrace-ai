@@ -28,6 +28,23 @@ services:
     environment:
       NAMES: admin db
     volumes: [dbkeys:/tmp, appkeys:/var/tmp]
+  authseed:
+    <<: *seed
+    environment:
+      NAMES: labadmin agent simulator
+    volumes: [testusers:/tmp]
+    command:
+      - python
+      - -B
+      - -c
+      - |
+        import os, secrets
+        from pathlib import Path
+        for name in os.environ['NAMES'].split():
+            path = Path('/tmp') / name
+            if not path.exists():
+                with path.open('x') as f:
+                    f.write(secrets.token_urlsafe(32))
   mqttseed:
     <<: *seed
     depends_on:
@@ -79,8 +96,9 @@ services:
     cpus: 0.75
     read_only: true
     network_mode: service:broker
-    volumes: [appkeys:/run/appkeys:ro]
+    volumes: [appkeys:/run/appkeys:ro, testusers:/run/testusers:ro]
     depends_on:
+      authseed: {condition: service_completed_successfully}
       db: {condition: service_healthy}
       broker: {condition: service_started}
     healthcheck:
@@ -99,6 +117,7 @@ services:
     volumes:
       - mqkeys:/run/mqkeys:ro
       - ./probe.py:/probe.py:ro
+      - testusers:/run/testusers:ro
     command: ["python","-Bu","/probe.py"]
 networks:
   default:
@@ -109,3 +128,4 @@ volumes:
   dbkeys:
   mqkeys:
   appkeys:
+  testusers:

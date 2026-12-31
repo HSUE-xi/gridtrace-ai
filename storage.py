@@ -66,7 +66,7 @@ def event_view(row):
 class Store:
     # One process owns MQTT and the state machine. Serialize writes across its threads.
     def __init__(self, url, clock=time.time):
-        self.engine = create_engine(url, pool_pre_ping=True)
+        self.engine = create_engine(url, pool_pre_ping=True, hide_parameters=True)
         self.lock = RLock()
         self.clock = clock
 

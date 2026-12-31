@@ -2,6 +2,8 @@
 !requirements.txt
 !main.py
 !phase3.py
+!auth.py
+!phase4.py
 !models.py
 !receiver.py
 !state.py

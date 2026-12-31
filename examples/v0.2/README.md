@@ -1,6 +1,6 @@
 # RAIN-002｜各組 JSON 對照表
 
-[回到 v0.2 開發基準](../../CONTRACT.md)。每份 JSON 都是單一訊息或一份回應，可直接解析。第一區可對接現有後端，後續區塊供假服務和畫面開發。時間固定於示例批次。
+[回到 v0.2 開發基準](../../CONTRACT.md)。每份 JSON 都是單一訊息或一份回應，可直接解析。Phase 1～4 後端可依 [登入說明](../../PHASE4.md) 串接。試算服務和 Phase 5 後續流程使用假資料。時間固定於示例批次。
 
 ## 目前可測
 
@@ -10,7 +10,7 @@
 |模擬器先 POST 設備，再發送告警及心跳|[register](register.json) → [event](event.json) + [water](water.json) → [heartbeat](heartbeat.json)|
 |前端依 HTTP 路徑取對應值，含九宮格、兩筆告警、一筆事故|[responses](responses.json)|
 
-## 預留介面
+## 跨組介面（執行與驗證預留）
 
 |開發者與動作|請求或輸入|回應或預期|
 |---|---|---|

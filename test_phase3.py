@@ -19,6 +19,8 @@ def env(tmp_path):
     clock = [2000]
     db = Store("sqlite:///" + (tmp_path / "drafts.db").as_posix(), lambda: clock[0])
     with TestClient(make_app(db)) as api:
+        from test_clients import service_clients
+        service_clients(api, db)
         api.post(RUN + "/devices", json=fixture("register")).raise_for_status()
         for name in ("event", "water", "heartbeat"):
             db.ingest(HEART if name == "heartbeat" else EVENT, (ROOT / (name + ".json")).read_bytes())

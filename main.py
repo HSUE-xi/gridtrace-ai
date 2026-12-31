@@ -12,6 +12,11 @@ from storage import Store, meta, events, runs, logs, event_view
 from state import stamp
 from receiver import receiver
 from phase3 import draft_router
+from auth import authenticated, allow, auth_router
+from phase4 import decision_router
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 
 
 def paging(limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
@@ -59,7 +64,20 @@ def make_app(db, mqtt_enabled=False):
             db.engine.dispose()
 
     app = FastAPI(title="GridTrace AI", version="0.1", lifespan=lifespan)
-    api = APIRouter(prefix="/api/v1")
+    app.state.db = db
+    app.include_router(auth_router(db))
+    app.include_router(decision_router(db))
+    api = APIRouter(prefix="/api/v1", dependencies=[Depends(authenticated)])
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, exc):
+        # Never echo password, authorization header or raw payload.
+        return JSONResponse(status_code=422, content={"detail": [
+            {"loc": e["loc"][:2], "type": e["type"]} for e in exc.errors()]})
+
+    @app.exception_handler(SQLAlchemyError)
+    async def unavailable(request, exc):
+        return JSONResponse(status_code=503, content={"detail": "DATABASE_UNAVAILABLE"})
     base = "/runs/{run_id}"
     incident = base + "/incidents/{incident_id}"
 
@@ -70,7 +88,7 @@ def make_app(db, mqtt_enabled=False):
         client = app.state.client
         return {"database": "ok", "mqtt": client.is_connected() if client else None}
 
-    @api.post(base + "/devices")
+    @api.post(base + "/devices", dependencies=[Depends(allow("simulator"))])
     def register(run_id: ID, body: Registration):
         return db.register(run_id, body)
 
@@ -176,7 +194,7 @@ def make_app(db, mqtt_enabled=False):
         with db.tx() as c:
             return page(c, select(logs).where(logs.c.run_id == run_id).order_by(logs.c.id), bounds)
 
-    @api.post(base + "/{action}")
+    @api.post(base + "/{action}", dependencies=[Depends(allow("simulator"))])
     def control(run_id: str, action: Literal["pause", "resume", "end"]):
         return {"phase": db.advance(run_id, action)["phase"]}
 

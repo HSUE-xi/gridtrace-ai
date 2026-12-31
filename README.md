@@ -1,10 +1,11 @@
 # GridTrace AI｜v0.2 開發基準版
 
-先讀 [團隊技術規格](CONTRACT.md) 與 [Phase 3 串接及測試](PHASE3.md)。[OpenAPI](openapi.json) 包含 Phase 1～3 後端。請使用 [v0.2 範例](examples/v0.2/README.md) 的 RAIN-002 與 [查詢樣本](examples/v0.2/responses.json)。模型、模擬器、Agent 由外部服務提供。人工審核與執行尚未開放。舊版 RAIN-001 保留作回歸測試。
+先讀 [團隊技術規格](CONTRACT.md) 與 [Phase 3 串接及測試](PHASE3.md)。[OpenAPI](openapi.json) 包含 Phase 1～4 後端。請使用 [v0.2 範例](examples/v0.2/README.md) 的 RAIN-002 與 [查詢樣本](examples/v0.2/responses.json)。模型、模擬器、Agent 由外部服務提供。[Phase 4 登入與人工審核](PHASE4.md) 已開放，執行指令仍待 Phase 5。舊版 RAIN-001 保留作回歸測試。
 
 ## 本機執行
 
 Windows PowerShell，在此目錄使用 Python 3.12。已經有 .venv 時可略過建立環境與安裝步驟。
+首次使用空白開發庫時，安裝依賴後先執行 `.\.venv\Scripts\python.exe auth.py` 建立第一位應用管理員，再啟動服務。
 
 ```powershell
 python -m venv .venv
@@ -14,7 +15,7 @@ python -m venv .venv
 
 開啟 http://127.0.0.1:8000/docs 。預設 SQLite，首次啟動在本目錄新建 gridtrace.db。要測 PostgreSQL，請先準備全新專用測試庫，透過受保護的環境變數 DATABASE_URL 指向 postgresql+psycopg 驅動。啟動時自動建立缺少的表，不負責升級舊表。請勿連到既有業務資料庫。
 
-預設 MQTT 關閉。啟動前設 MQTT_PORT 為本機 Broker 連接埠，按需透過環境提供 MQTT_USER、MQTT_PASSWORD。GET /health 的 mqtt 為 null 表示未啟用。僅限本機單程序、單一接收端，請勿公開部署。未實作帳號、操作核准或模擬指令。入庫失敗時中止接收且不確認該訊息，修復後需重啟，重送依賴 Broker 保留工作階段。
+預設 MQTT 關閉。啟動前設 MQTT_PORT 為本機 Broker 連接埠，按需透過環境提供 MQTT_USER、MQTT_PASSWORD。GET /health 的 mqtt 為 null 表示未啟用。僅限本機單程序、單一接收端，請勿公開部署。登入和核准只適用本機模擬，尚未實作執行指令。入庫失敗時中止接收且不確認該訊息，修復後需重啟，重送依賴 Broker 保留工作階段。
 
 ## 驗收
 

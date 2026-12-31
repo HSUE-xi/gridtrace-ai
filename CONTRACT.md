@@ -2,7 +2,7 @@
 
 各組可直接依本版平行開發。所有例子只用於本機合成電網，不連接真實設備。版本 v0.2 是協作文件版號。後端仍為 v0.1，沿用 HTTP /api/v1、MQTT v1、schema_version "1.0"。舊版 RAIN-001 測試仍有效，請勿混用兩輪 ID。
 
-**實作範圍**　Phase 1、2 及 [Phase 3 後端](PHASE3.md) 已實作，詳見 [OpenAPI](openapi.json) 與 [環境說明](README.md)。Phase 4～7 和其他組服務仍以範例對接。文件沒有授權操作任何實際電網。
+**實作範圍**　Phase 1、2 及 [Phase 3 後端](PHASE3.md) 已實作，詳見 [OpenAPI](openapi.json) 與 [環境說明](README.md)。[Phase 4](PHASE4.md) 已實作登入與決定。Phase 5～7 仍以範例對接。文件沒有授權操作任何實際電網。
 
 ## 先跑同一輪 RAIN-002
 
@@ -25,12 +25,20 @@
 ```powershell
 $api = 'http://127.0.0.1:8000/api/v1'
 $dir = 'examples/v0.2'
-Invoke-RestMethod -Method Post -Uri "$api/runs/RAIN-002/devices" -ContentType 'application/json' -InFile "$dir/register.json"
+# 先依 PHASE4.md 登記 simulator 帳號，以下在 PowerShell 7 執行
+$identity = Get-Credential -Message 'GridTrace simulator'
+$login = @{ username = $identity.UserName; password = $identity.GetNetworkCredential().Password } | ConvertTo-Json
+$session = Invoke-RestMethod -Method Post -Uri "$api/auth/login" -ContentType 'application/json' -Body $login
+$login = $null
+$simHeaders = @{ Authorization = "Bearer $($session.access_token)" }
+Invoke-RestMethod -Headers $simHeaders -Method Post -Uri "$api/runs/RAIN-002/devices" -ContentType 'application/json' -InFile "$dir/register.json"
 mosquitto_pub -h 127.0.0.1 -p 1883 -q 1 -t gridtrace/v1/simulator/events -f "$dir/event.json"
 mosquitto_pub -h 127.0.0.1 -p 1883 -q 1 -t gridtrace/v1/simulator/events -f "$dir/water.json"
 mosquitto_pub -h 127.0.0.1 -p 1883 -q 1 -t gridtrace/v1/simulator/heartbeat -f "$dir/heartbeat.json"
-Invoke-RestMethod "$api/incidents?run_id=RAIN-002"
-Invoke-RestMethod "$api/runs/RAIN-002/connectivity-summary"
+Invoke-RestMethod -Headers $simHeaders -Uri "$api/incidents?run_id=RAIN-002"
+Invoke-RestMethod -Headers $simHeaders -Uri "$api/runs/RAIN-002/connectivity-summary"
+Invoke-RestMethod -Method Post -Headers $simHeaders -Uri "$api/auth/logout"
+$session = $simHeaders = $identity = $null
 ```
 
 ## 平台組｜連線和資料規則
@@ -69,7 +77,7 @@ Invoke-RestMethod "$api/runs/RAIN-002/connectivity-summary"
 4. 分別檢查連通性、容量，再做潮流驗證。示例以 220 V 的 95%～105%、負載不超過 100% 作合成驗收值，僅適用此模擬。未通過者仍列原因，steps 空、check 為 null。固定排序 v1 只比較合格者，優先 critical_sites 多、restored_users 多、步驟少、plan_id 字典序小。無合格方案時 recommended_id 為 null，禁止核准。
 5. Agent POST /runs/{run_id}/incidents/{incident_id}/drafts 至後端。提交 draft，回 201 review。比對路徑、證據、試算 ID、結果和排序。相同事故內 submission_id 防重，版本由後端遞增，舊版保留但不可審核。關鍵點失聯、依賴開關改變或快照已被取代時，受影響草稿標 EXPIRED，重算後再送。Agent 只有查詢和提交權。
 
-## Phase 4、5｜人工審核與模擬執行假服務
+## Phase 4、5｜人工審核已開放，模擬執行預留
 
 - 個人帳號採伺服器工作階段。GET /drafts/{id} 取 review。檢視者唯讀，管理員管帳號但無核准權，只有值班員能決定及執行。Agent 和模擬器用獨立服務身分，不能核准。
 - POST /drafts/{id}/decisions 傳 decision 或 return。只允許最新、有效且通過試算的方案。非推薦與退回必填理由。退回後狀態 RETURNED，Agent 須交新版。以交易保證同版第一個有效決定生效，競爭者回 409 及最新狀態。核准回 approved，狀態 STANDBY，**此時不得送指令**。
