@@ -1,0 +1,13 @@
+user backend
+topic write gridtrace/v1/simulator/commands
+topic write gridtrace/v1/simulator/queries
+topic read gridtrace/v1/simulator/events
+topic read gridtrace/v1/simulator/heartbeat
+topic read gridtrace/v1/simulator/replies
+
+user simulator
+topic write gridtrace/v1/simulator/events
+topic write gridtrace/v1/simulator/heartbeat
+topic write gridtrace/v1/simulator/replies
+topic read gridtrace/v1/simulator/commands
+topic read gridtrace/v1/simulator/queries

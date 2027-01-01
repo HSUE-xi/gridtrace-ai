@@ -1,0 +1,42 @@
+# 全隊開發環境。只供本機開發，不可公開部署。
+name: gridtrace-dev
+
+services:
+  postgres:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: gridtrace
+      POSTGRES_USER: gridtrace
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?請先依 README 建立 .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # 指定 127.0.0.1：初始化期間的暫時伺服器不聽 TCP，才不會太早判定健康。
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "gridtrace", "-d", "gridtrace"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    user: mosquitto
+    entrypoint: ["/bin/sh", "/gridtrace/start.sh"]
+    environment:
+      MQTT_BACKEND_PASSWORD: ${MQTT_BACKEND_PASSWORD:?請先依 README 建立 .env}
+      MQTT_SIMULATOR_PASSWORD: ${MQTT_SIMULATOR_PASSWORD:?請先依 README 建立 .env}
+    ports:
+      - "127.0.0.1:1883:1883"
+    volumes:
+      - mosquitto-data:/mosquitto/data
+      - ./deploy/mosquitto:/gridtrace:ro
+    tmpfs: [/tmp]
+    healthcheck:
+      # 實際登入並訂閱一次（-E 表示訂閱成功就離開），不會發送任何訊息。
+      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -u simulator -P \"$$MQTT_SIMULATOR_PASSWORD\" -t gridtrace/v1/simulator/commands -E -W 3"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+volumes:
+  postgres-data:
+  mosquitto-data:
