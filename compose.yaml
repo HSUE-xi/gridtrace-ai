@@ -96,6 +96,36 @@ services:
       timeout: 5s
       retries: 12
 
+  # 假服務，之後由真正的 model 取代。
+  model:
+    build:
+      context: .
+      dockerfile: deploy/mocks/Dockerfile
+    command: ["model"]
+    init: true
+    ports:
+      - "127.0.0.1:8002:8002"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+
+  # 假服務，之後由真正的 agent 取代。
+  agent:
+    build:
+      context: .
+      dockerfile: deploy/mocks/Dockerfile
+    command: ["agent"]
+    init: true
+    ports:
+      - "127.0.0.1:8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+
 volumes:
   postgres-data:
   mosquitto-data:
