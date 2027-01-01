@@ -2,6 +2,116 @@
 
 先讀 [團隊技術規格](CONTRACT.md) 與 [Phase 3 串接及測試](PHASE3.md)。[OpenAPI](openapi.json) 包含 Phase 1～4 後端。請使用 [v0.2 範例](examples/v0.2/README.md) 的 RAIN-002 與 [查詢樣本](examples/v0.2/responses.json)。模型、模擬器、Agent 由外部服務提供。[Phase 4 登入與人工審核](PHASE4.md) 已開放，執行指令仍待 Phase 5。舊版 RAIN-001 保留作回歸測試。
 
+## 全隊開發環境
+
+用 Docker 一次啟動資料庫、MQTT、後端、模擬器，以及 model 和 agent 兩個假服務。只供本機開發，不可公開部署。只想單獨跑後端，請看下一節「本機執行」。
+
+### 1. 需要的軟體
+
+- Git
+- Docker Desktop，並保持開啟。Compose 需支援 `docker compose up --wait`
+
+不需要另外安裝 Python、PostgreSQL、Mosquitto 或 OpenDSS。電腦的 1883、8000、8001、8002、8003 埠要先空出來。
+
+### 2. 建立 .env
+
+`.env` 存放密碼，每個人各自產生，不可提交或傳給別人。以下指令會依 [.env.example](.env.example) 產生隨機密碼，不會覆蓋已有的 `.env`。請在專案根目錄執行。
+
+Windows PowerShell：
+
+```powershell
+if (Test-Path .env) { '.env already exists' } else {
+  $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+  Get-Content .env.example -Encoding UTF8 | Where-Object { $_ -match '=change-me$' } | ForEach-Object {
+    $bytes = New-Object byte[] 32
+    $rng.GetBytes($bytes)
+    $_.Split('=')[0] + '=' + [BitConverter]::ToString($bytes).Replace('-', '').ToLower()
+  } | Set-Content .env -Encoding ascii
+}
+```
+
+macOS 或 Linux：
+
+```bash
+[ -e .env ] || grep '=change-me$' .env.example | while IFS== read -r name _; do echo "$name=$(openssl rand -hex 32)"; done > .env
+```
+
+### 3. 啟動
+
+```powershell
+docker compose up -d --build --wait
+```
+
+第一次要下載映像檔和套件，會比較久。指令正常結束就表示六個服務都健康。更新程式後，再執行同一行即可。
+
+|服務|從自己電腦連|從其他容器連|說明|
+|---|---|---|---|
+|backend|http://127.0.0.1:8000/docs|`http://backend:8000`|後端|
+|simulator|http://127.0.0.1:8003/docs|`http://simulator:8003`|OpenDSS 模擬器|
+|model|http://127.0.0.1:8002/health|`http://model:8002`|**假服務**，不看請求內容，固定回 RAIN-002 範例|
+|agent|http://127.0.0.1:8001/health|`http://agent:8001`|**假服務**，只有健康檢查|
+|mosquitto|`127.0.0.1:1883`|`mosquitto:1883`|MQTT，必須登入|
+|postgres|不開放|`postgres:5432`|只有 backend 連得到|
+
+### 4. 登入帳號
+
+第一次啟動會建立五個開發帳號，帳號名稱和角色相同，密碼在自己的 `.env`。登入方式與完整權限見 [PHASE4.md](PHASE4.md)。
+
+|帳號|給誰用|密碼變數|
+|---|---|---|
+|admin|管理帳號的人，不能審核|`LOGIN_ADMIN_PASSWORD`|
+|operator|測試核准或退回草稿的人|`LOGIN_OPERATOR_PASSWORD`|
+|viewer|只需要查詢資料的人，例如前端|`LOGIN_VIEWER_PASSWORD`|
+|agent|Agent 服務，提交草稿|`LOGIN_AGENT_PASSWORD`|
+|simulator|模擬器，註冊設備和同步快照|`LOGIN_SIMULATOR_PASSWORD`|
+
+MQTT 帳號和登入帳號是分開的，只有 `backend` 和 `simulator` 兩個，密碼是 `MQTT_BACKEND_PASSWORD` 和 `MQTT_SIMULATOR_PASSWORD`。
+
+### 5. 送一批測試資料
+
+```powershell
+docker compose exec simulator python scripts/run_rain002_publisher.py --run-id DEV-001
+```
+
+它會登入、註冊設備、送兩筆事件和一筆心跳。每次都要換新的 `--run-id`。心跳停止約 15 秒後，設備狀態會變成 UNKNOWN，這是正常的。要持續在線，可加上 `--heartbeat-rounds 60`。
+
+### 6. 看狀態和紀錄
+
+```powershell
+docker compose ps -a
+docker compose logs -f backend
+```
+
+`-f` 會持續顯示，按 `Ctrl+C` 離開。把 `backend` 換成其他服務名稱，就能看該服務的紀錄。
+
+### 7. 停止
+
+```powershell
+docker compose stop
+```
+
+事件和帳號都會保留，下次用第 3 步的指令啟動。**不要執行 `docker compose down -v`**，它會刪除資料庫。
+
+### 8. 把假服務換成真的
+
+以 model 為例，agent 做法相同，埠是 8001：
+
+1. 準備自己的 Dockerfile，程式要監聽 `0.0.0.0:8002`，並提供 `GET /health`。
+2. 在 [compose.yaml](compose.yaml) 的 `model` 區塊，把 `build` 改成自己的 Dockerfile，並刪除 `command`。映像檔裡沒有 Python 的話，`healthcheck` 也要改。
+3. 服務名稱、埠和 `networks: [app]` 保持不變，其他服務就不用跟著改。需要的金鑰放 `.env`，並在 `.env.example` 補上變數名稱。
+4. 執行 `docker compose up -d --build --wait`，確認六個服務都健康。
+
+兩個假服務都換掉後，就可以刪除 `deploy/mocks/`。
+
+### 已知限制
+
+- **改密碼：** 資料庫和登入帳號建立後，只改 `.env` 不會更新它們的密碼，反而會讓後端連不上資料庫。MQTT 密碼則會在重新執行第 3 步後生效。
+- **模擬器狀態：** 開關狀態只存在記憶體，重啟或重建後歸零。模擬器當掉時不會自動重啟，請先用 `docker compose logs simulator` 留下紀錄，再執行第 3 步。
+- **後端寫入失敗：** 後端會中斷 MQTT 並變成 unhealthy，但不會自動重啟。排除原因後執行 `docker compose restart backend`。
+- **模擬器的開關 API 沒有身分驗證：** agent 和 simulator 在同一個網路，因此 agent 目前可以直接操作模擬開關。
+- **agent 仍碰得到 MQTT 的埠：** agent 用服務名稱找不到 mosquitto，但 1883 對主機開放，所以它用 IP 或經由主機仍能建立連線，只靠帳密擋住。不要把 MQTT 密碼交給 agent 或 model。
+- **重送測試：** `examples/v0.2/event.json` 的事件編號固定，資料又會保留，所以只有第一次送會增加一筆，之後都不會增加。
+
 ## 本機執行
 
 Windows PowerShell，在此目錄使用 Python 3.12。已經有 .venv 時可略過建立環境與安裝步驟。
