@@ -3,6 +3,7 @@ name: gridtrace-dev
 
 services:
   postgres:
+    networks: [data]
     image: postgres:16-bookworm
     environment:
       POSTGRES_DB: gridtrace
@@ -18,6 +19,7 @@ services:
       retries: 20
 
   mosquitto:
+    networks: [bus]
     image: eclipse-mosquitto:2
     user: mosquitto
     entrypoint: ["/bin/sh", "/gridtrace/start.sh"]
@@ -38,6 +40,7 @@ services:
       retries: 6
 
   backend:
+    networks: [data, bus, app]
     build:
       context: .
       dockerfile: deploy/backend/Dockerfile
@@ -74,6 +77,7 @@ services:
       retries: 6
 
   simulator:
+    networks: [bus, app]
     build:
       context: .
       dockerfile: deploy/simulator/Dockerfile
@@ -98,6 +102,7 @@ services:
 
   # 假服務，之後由真正的 model 取代。
   model:
+    networks: [app]
     build:
       context: .
       dockerfile: deploy/mocks/Dockerfile
@@ -113,6 +118,7 @@ services:
 
   # 假服務，之後由真正的 agent 取代。
   agent:
+    networks: [app]
     build:
       context: .
       dockerfile: deploy/mocks/Dockerfile
@@ -125,6 +131,15 @@ services:
       interval: 5s
       timeout: 5s
       retries: 6
+
+networks:
+  # 資料庫專用，也不能連到外面。
+  data:
+    internal: true
+  # MQTT 專用。
+  bus:
+  # HTTP 服務互相呼叫。已知問題：agent 也在這裡，而 simulator 操作開關的 API 沒有身分驗證。
+  app:
 
 volumes:
   postgres-data:
