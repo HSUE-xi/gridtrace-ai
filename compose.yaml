@@ -37,6 +37,42 @@ services:
       timeout: 5s
       retries: 6
 
+  backend:
+    build:
+      context: .
+      dockerfile: deploy/backend/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg://gridtrace:${POSTGRES_PASSWORD}@postgres:5432/gridtrace
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_USER: backend
+      MQTT_PASSWORD: ${MQTT_BACKEND_PASSWORD}
+      LOGIN_ADMIN_PASSWORD: ${LOGIN_ADMIN_PASSWORD:?請先依 README 建立 .env}
+      LOGIN_OPERATOR_PASSWORD: ${LOGIN_OPERATOR_PASSWORD:?請先依 README 建立 .env}
+      LOGIN_VIEWER_PASSWORD: ${LOGIN_VIEWER_PASSWORD:?請先依 README 建立 .env}
+      LOGIN_AGENT_PASSWORD: ${LOGIN_AGENT_PASSWORD:?請先依 README 建立 .env}
+      LOGIN_SIMULATOR_PASSWORD: ${LOGIN_SIMULATOR_PASSWORD:?請先依 README 建立 .env}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres: {condition: service_healthy}
+      mosquitto: {condition: service_healthy}
+    # docker compose restart 不會等資料庫就緒，啟動失敗時自動再試。
+    restart: on-failure
+    healthcheck:
+      # MQTT 斷線時 /health 仍回 200，所以要檢查內容。
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import json, urllib.request
+          h = json.load(urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=3))
+          raise SystemExit(0 if h["database"] == "ok" and h["mqtt"] is True else 1)
+      interval: 5s
+      timeout: 5s
+      retries: 6
+
 volumes:
   postgres-data:
   mosquitto-data:

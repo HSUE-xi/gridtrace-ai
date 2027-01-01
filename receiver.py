@@ -26,6 +26,6 @@ def receiver(store):
 
     client.on_connect = connected
     client.on_message = message
-    client.connect_async("127.0.0.1", int(os.environ["MQTT_PORT"]))
+    client.connect_async(os.getenv("MQTT_HOST", "127.0.0.1"), int(os.environ["MQTT_PORT"]))
     client.loop_start()
     return client
