@@ -1,0 +1,8 @@
+*
+!simulator/requirements.txt
+!simulator/requirements-lock.txt
+!simulator/configs/
+!simulator/data/
+!simulator/scripts/
+!simulator/src/
+**/__pycache__/

@@ -73,6 +73,29 @@ services:
       timeout: 5s
       retries: 6
 
+  simulator:
+    build:
+      context: .
+      dockerfile: deploy/simulator/Dockerfile
+    environment:
+      # 供容器內的 scripts/run_rain002_publisher.py 使用。
+      GRIDTRACE_API_URL: http://backend:8000
+      GRIDTRACE_SIM_USER: simulator
+      GRIDTRACE_SIM_PASSWORD: ${LOGIN_SIMULATOR_PASSWORD}
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_USER: simulator
+      MQTT_PASSWORD: ${MQTT_SIMULATOR_PASSWORD}
+    ports:
+      - "127.0.0.1:8003:8003"
+    # 開關狀態只存在記憶體，重啟會歸零。刻意不自動重啟，當掉時才看得見。
+    restart: "no"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8003/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
 volumes:
   postgres-data:
   mosquitto-data:
