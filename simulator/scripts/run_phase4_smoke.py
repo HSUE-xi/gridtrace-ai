@@ -28,7 +28,7 @@ def check(condition: bool, message: str) -> None:
 def run_smoke() -> dict[str, Any]:
     """以同一個模擬電網依序執行診斷、試算及開關操作。"""
     smoke_token = "local-smoke-control-token"
-    app = create_app(control_token=smoke_token, state_file="")
+    app = create_app(control_token=smoke_token, allow_http_control=True, state_file="")
     steps: list[dict[str, Any]] = []
     with TestClient(app, headers={"Authorization": f"Bearer {smoke_token}"}) as client:
         def call(
@@ -36,8 +36,16 @@ def run_smoke() -> dict[str, Any]:
             payload: dict[str, Any] | None = None, expected: int = 200,
         ) -> dict[str, Any]:
             response = client.request(method, path, json=payload)
-            data = response.json()
-            check(response.status_code == expected, f"{name} 預期 HTTP {expected}，收到 {response.status_code}。")
+            check(
+                response.status_code == expected,
+                f"{name} 預期 HTTP {expected}，收到 {response.status_code}：{response.text[:300]}",
+            )
+            try:
+                data = response.json()
+            except ValueError as exc:
+                raise RuntimeError(
+                    f"{name} 回應非合法 JSON（HTTP {response.status_code}）：{response.text[:300]}"
+                ) from exc
             check(data.get("is_simulated") is True, f"{name} 缺少模擬標記。")
             steps.append({
                 "name": name, "method": method, "path": path, "request": payload,

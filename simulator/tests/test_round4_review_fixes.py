@@ -41,7 +41,11 @@ def test_b2_bundle_derives_distinct_event_ids_for_new_run_id() -> None:
     b1 = build_rain002_bundle(run_id="RAIN-002", occurred_at="2027-01-04T02:30:00Z")
     b2 = build_rain002_bundle(run_id="RAIN-003", occurred_at="2027-01-04T02:30:00Z")
     assert [e["event_id"] for e in b1["events"]] == ["EV-201", "EV-202"]
-    assert [e["event_id"] for e in b2["events"]] == ["EV-RAIN-003-01", "EV-RAIN-003-02"]
+    b2_ids = [e["event_id"] for e in b2["events"]]
+    assert b2_ids[0].startswith("EV-RAIN-003-") and b2_ids[0].endswith("-01")
+    assert b2_ids[1].startswith("EV-RAIN-003-") and b2_ids[1].endswith("-02")
+    assert len(b2_ids[0]) <= 80 and len(b2_ids[1]) <= 80
+    assert b2_ids != ["EV-201", "EV-202"]
     assert b1["events"][0]["occurred_at"] == "2027-01-04T02:30:00Z"
 
 

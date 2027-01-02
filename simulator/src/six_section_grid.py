@@ -176,9 +176,15 @@ class SixSectionGrid:
             raise ValueError(f"負載倍率必須為大於 0 的有限數值，收到：{scale}")
 
         def _do() -> None:
-            self._load_scale = float(scale)
-            self._needs_rebuild = True
-            self._rebuild_opendss_model()
+            prev_scale = self._load_scale
+            try:
+                self._load_scale = float(scale)
+                self._needs_rebuild = True
+                self._rebuild_opendss_model()
+            except Exception:
+                self._load_scale = prev_scale
+                self._needs_rebuild = True
+                raise
 
         run_on_opendss_thread(_do)
 
@@ -195,9 +201,15 @@ class SixSectionGrid:
             raise ValueError(f"額定電流必須為大於 0 的有限數值，收到：{rated_current_a}")
 
         def _do() -> None:
-            self._rated_current_overrides[asset_id] = float(rated_current_a)
-            self._needs_rebuild = True
-            self._rebuild_opendss_model()
+            prev_overrides = dict(self._rated_current_overrides)
+            try:
+                self._rated_current_overrides[asset_id] = float(rated_current_a)
+                self._needs_rebuild = True
+                self._rebuild_opendss_model()
+            except Exception:
+                self._rated_current_overrides = prev_overrides
+                self._needs_rebuild = True
+                raise
 
         run_on_opendss_thread(_do)
 
@@ -205,9 +217,15 @@ class SixSectionGrid:
         """清除所有額定電流覆寫並恢復設定檔原始額定值。"""
         def _do() -> None:
             if self._rated_current_overrides:
-                self._rated_current_overrides.clear()
-                self._needs_rebuild = True
-                self._rebuild_opendss_model()
+                prev_overrides = dict(self._rated_current_overrides)
+                try:
+                    self._rated_current_overrides.clear()
+                    self._needs_rebuild = True
+                    self._rebuild_opendss_model()
+                except Exception:
+                    self._rated_current_overrides = prev_overrides
+                    self._needs_rebuild = True
+                    raise
 
         run_on_opendss_thread(_do)
 
@@ -239,25 +257,56 @@ class SixSectionGrid:
         if unknown_switches:
             raise ValueError(f"快照包含未知開關：{sorted(unknown_switches)}")
 
+        load_scale = float(snapshot.load_scale)
+        if not math.isfinite(load_scale) or load_scale <= 0:
+            raise ValueError(f"快照負載倍率必須為大於 0 的有限數值，收到：{snapshot.load_scale}")
+
+        validated_overrides: dict[str, float] = {}
+        for asset_id, val in snapshot.rated_current_overrides.items():
+            rated_a = float(val)
+            if not math.isfinite(rated_a) or rated_a <= 0:
+                raise ValueError(
+                    f"快照設備 '{asset_id}' 額定電流必須為大於 0 的有限數值，收到：{val}"
+                )
+            validated_overrides[str(asset_id)] = rated_a
+
+        for fault in snapshot.active_faults:
+            if not math.isfinite(float(fault.r_ohm)) or float(fault.r_ohm) <= 0:
+                raise ValueError(
+                    f"快照故障電阻 r_ohm 必須為大於 0 的有限數值，收到：{fault.r_ohm}"
+                )
+
         expected_switches = {
             sw_id: bool(snapshot.switch_states.get(sw_id, sw["normally_closed"]))
             for sw_id, sw in self._switches_by_id.items()
         }
 
         def _do() -> None:
-            self._switch_states = dict(expected_switches)
-            self._active_faults = [
-                fault.model_copy(deep=True) for fault in snapshot.active_faults
-            ]
-            self._load_scale = float(snapshot.load_scale)
-            self._rated_current_overrides = dict(snapshot.rated_current_overrides)
-            self._rebuild_opendss_model()
+            prev_switches = dict(self._switch_states)
+            prev_faults = [f.model_copy(deep=True) for f in self._active_faults]
+            prev_scale = self._load_scale
+            prev_overrides = dict(self._rated_current_overrides)
+            try:
+                self._switch_states = dict(expected_switches)
+                self._active_faults = [
+                    fault.model_copy(deep=True) for fault in snapshot.active_faults
+                ]
+                self._load_scale = load_scale
+                self._rated_current_overrides = dict(validated_overrides)
+                self._rebuild_opendss_model()
 
-            restored_switches = self.get_switch_states()
-            if restored_switches != expected_switches:
-                raise RuntimeError(
-                    f"OpenDSS 開關狀態還原不一致：預期 {expected_switches}，實際 {restored_switches}"
-                )
+                restored_switches = self.get_switch_states()
+                if restored_switches != expected_switches:
+                    raise RuntimeError(
+                        f"OpenDSS 開關狀態還原不一致：預期 {expected_switches}，實際 {restored_switches}"
+                    )
+            except Exception:
+                self._switch_states = prev_switches
+                self._active_faults = prev_faults
+                self._load_scale = prev_scale
+                self._rated_current_overrides = prev_overrides
+                self._needs_rebuild = True
+                raise
 
         run_on_opendss_thread(_do)
 
@@ -286,8 +335,8 @@ class SixSectionGrid:
             if r_ohm is not None
             else float(fault_spec.default_params.get("r_ohm", 0.1))
         )
-        if resolved_r <= 0:
-            raise ValueError(f"故障電阻 r_ohm 必須大於 0，收到：{resolved_r}")
+        if not math.isfinite(resolved_r) or resolved_r <= 0:
+            raise ValueError(f"故障電阻 r_ohm 必須為大於 0 的有限數值，收到：{resolved_r}")
 
         resolved_phases = (
             int(phases)
@@ -308,12 +357,18 @@ class SixSectionGrid:
             r_ohm=resolved_r,
         )
         def _do() -> None:
-            if clear_existing:
-                self._active_faults = [new_fault]
-            else:
-                self._active_faults.append(new_fault)
+            prev_faults = list(self._active_faults)
+            try:
+                if clear_existing:
+                    self._active_faults = [new_fault]
+                else:
+                    self._active_faults.append(new_fault)
 
-            self._rebuild_opendss_model()
+                self._rebuild_opendss_model()
+            except Exception:
+                self._active_faults = prev_faults
+                self._needs_rebuild = True
+                raise
 
         run_on_opendss_thread(_do)
 
@@ -321,8 +376,14 @@ class SixSectionGrid:
         """清除所有注入故障並重建乾淨 OpenDSS 電路（保留目前開關與負載倍率）。"""
         def _do() -> None:
             if self._active_faults:
-                self._active_faults = []
-                self._rebuild_opendss_model()
+                prev_faults = list(self._active_faults)
+                try:
+                    self._active_faults = []
+                    self._rebuild_opendss_model()
+                except Exception:
+                    self._active_faults = prev_faults
+                    self._needs_rebuild = True
+                    raise
 
         run_on_opendss_thread(_do)
 
@@ -374,16 +435,15 @@ class SixSectionGrid:
                 else:
                     bus_voltages_pu[bus_name] = round(min_phase, 6)
                     for phase_label, v_val in phase_map.items():
-                        if v_val > _ENERGIZED_PU_EPSILON:
-                            energized_phase_voltages.append(v_val)
-                            if v_val < v_min_limit:
-                                anomalies.append(
-                                    f"節點 {bus_name} ({phase_label}相) 電壓過低：{v_val:.4f} pu (< {v_min_limit:.2f} pu)"
-                                )
-                            elif v_val > v_max_limit:
-                                anomalies.append(
-                                    f"節點 {bus_name} ({phase_label}相) 電壓過高：{v_val:.4f} pu (> {v_max_limit:.2f} pu)"
-                                )
+                        energized_phase_voltages.append(v_val)
+                        if v_val < v_min_limit:
+                            anomalies.append(
+                                f"節點 {bus_name} ({phase_label}相) 電壓過低：{v_val:.4f} pu (< {v_min_limit:.2f} pu)"
+                            )
+                        elif v_val > v_max_limit:
+                            anomalies.append(
+                                f"節點 {bus_name} ({phase_label}相) 電壓過高：{v_val:.4f} pu (> {v_max_limit:.2f} pu)"
+                            )
             else:
                 bus_voltages_pu[bus_name] = 0.0
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hmac
 import math
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
@@ -38,6 +38,8 @@ from src.v02_adapter import DEFAULT_V02_MAPPING_REL, V02ContractAdapter, build_v
 # 同一程序內的所有服務實例共用一個 OpenDSS 引擎。
 _ENGINE_LOCK = Lock()
 _active_grid: SixSectionGrid | None = None
+_active_grid_snapshot_saver: Callable[[], None] | None = None
+_default_app: FastAPI | None = None
 
 ENV_CONTROL_TOKEN = "SIMULATOR_CONTROL_TOKEN"
 ENV_ALLOW_HTTP_CONTROL = "SIMULATOR_ALLOW_HTTP_CONTROL"
@@ -109,7 +111,7 @@ def create_app(
     state_file: str | Path | None = None,
 ) -> FastAPI:
     """建立具有獨立模擬狀態、共用單一 OpenDSS 執行緒與開關門禁的服務。"""
-    global _active_grid
+    global _active_grid, _active_grid_snapshot_saver
 
     resolved_allow_http = (
         bool(allow_http_control)
@@ -137,6 +139,12 @@ def create_app(
     try:
         with _ENGINE_LOCK:
             def _init_grid() -> tuple[SixSectionGrid, FaultCatalog, dict[str, Any], RuleBasedFaultLocator, RestorationPlanner, Any]:
+                if (
+                    _active_grid is not None
+                    and _active_grid is not grid
+                    and _active_grid_snapshot_saver is not None
+                ):
+                    _active_grid_snapshot_saver()
                 net = SixSectionGrid(fault_types_path=fault_types_path) if grid is None else grid
                 cat = load_fault_catalog(fault_types_path).model_copy(update={"is_simulated": True})
                 topo = net.get_topology_spec()
@@ -146,7 +154,14 @@ def create_app(
                 return net, cat, topo, loc, pln, snap
 
             network, catalog, topology, locator, planner, saved_state = run_on_opendss_thread(_init_grid)
+            needs_recovery = False
+
+            def capture_current_snapshot() -> None:
+                nonlocal saved_state
+                saved_state = network.snapshot_state()
+
             _active_grid = network
+            _active_grid_snapshot_saver = capture_current_snapshot
 
         persisted = (
             state_store.load(network.site_id, network.get_switch_ids())
@@ -160,6 +175,8 @@ def create_app(
 
     @asynccontextmanager
     async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if state_store is not None:
+            state_store.acquire_lock()
         try:
             yield
         finally:
@@ -205,12 +222,31 @@ def create_app(
         ):
             raise HTTPException(403, "後端控制憑證無效，拒絕操作開關。")
 
+    def invalidate_engine() -> None:
+        global _active_grid, _active_grid_snapshot_saver
+        nonlocal needs_recovery
+        needs_recovery = True
+        _active_grid = None
+        _active_grid_snapshot_saver = None
+
     def activate_grid() -> None:
-        """持鎖切換服務實例時，將此實例的狀態載回共用引擎。"""
-        global _active_grid
-        if _active_grid is not network:
-            network.restore_state(saved_state)
+        """持鎖切換服務實例時保存舊實例快照，並依復原需求載回或同步本實例狀態。"""
+        global _active_grid, _active_grid_snapshot_saver
+        nonlocal saved_state, needs_recovery
+        if _active_grid is not network or needs_recovery:
+            if (
+                _active_grid is not None
+                and _active_grid is not network
+                and _active_grid_snapshot_saver is not None
+            ):
+                _active_grid_snapshot_saver()
+            if needs_recovery:
+                network.restore_state(saved_state)
+                needs_recovery = False
+            else:
+                saved_state = network.snapshot_state()
             _active_grid = network
+            _active_grid_snapshot_saver = capture_current_snapshot
 
     def check_site(site_id: str) -> None:
         if site_id != network.site_id:
@@ -218,9 +254,13 @@ def create_app(
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
-        detail = {"Not Found": "找不到指定的路徑。", "Method Not Allowed": "此路徑不支援指定的方法。"}.get(
-            exc.detail, exc.detail
-        )
+        if isinstance(exc.detail, str):
+            detail: Any = {
+                "Not Found": "找不到指定的路徑。",
+                "Method Not Allowed": "此路徑不支援指定的方法。",
+            }.get(exc.detail, exc.detail)
+        else:
+            detail = exc.detail
         return JSONResponse(
             status_code=exc.status_code,
             content={"detail": detail, "is_simulated": True},
@@ -270,7 +310,6 @@ def create_app(
 
     @app.post("/plans/evaluate")
     def evaluate(request: PlanEvaluateRequest) -> PlanEvaluateResponse:
-        global _active_grid
         check_site(request.site_id)
         with _ENGINE_LOCK:
             def _eval() -> list[PlanEvaluationResult]:
@@ -296,11 +335,11 @@ def create_app(
                 raise HTTPException(400, str(exc)) from exc
             except Exception:
                 # 試算還原失敗等非預期例外時重設共用引擎標記，避免後續沿用未還原狀態。
-                _active_grid = None
+                invalidate_engine()
                 raise
             all_restored = all(plan.state_restored for plan in results)
             if not all_restored:
-                _active_grid = None
+                invalidate_engine()
 
         first = next((plan for plan in results if plan.is_safe), results[0])
         recommended_plan_id = first.plan_id if first.is_safe else None
@@ -321,8 +360,6 @@ def create_app(
 
     @app.post("/switches/{switch_id}/operate", dependencies=[Depends(require_control_auth)])
     def operate(switch_id: str, request: SwitchOperateRequest) -> SwitchOperateResponse:
-        global _active_grid
-        nonlocal saved_state
         with _ENGINE_LOCK:
             if switch_id not in network.get_switch_ids():
                 raise HTTPException(404, f"找不到開關 {switch_id}。")
@@ -330,8 +367,6 @@ def create_app(
                 raise HTTPException(403, "未經人工核准，禁止執行開關操作。")
 
             def _do_operate() -> SwitchOperateResponse:
-                global _active_grid
-                nonlocal saved_state
                 activate_grid()
                 previous = network.snapshot_state()
                 previous_version = v02_adapter.state_version
@@ -351,7 +386,7 @@ def create_app(
                         network.restore_state(previous)
                     except Exception:
                         # 還原失敗時強制重設共用引擎標記，避免後續請求沿用異常狀態。
-                        _active_grid = None
+                        invalidate_engine()
                         raise
                     raise
                 return SwitchOperateResponse(
@@ -373,10 +408,6 @@ def create_app(
         if state_store is not None:
             state_store.save(new_snapshot, v02_adapter.export_persistent_state())
         saved_state = new_snapshot
-
-    def invalidate_engine() -> None:
-        global _active_grid
-        _active_grid = None
 
     try:
         v02_adapter = V02ContractAdapter(
@@ -400,6 +431,7 @@ def create_app(
 
                 saved_state = run_on_opendss_thread(_restore_persisted)
                 _active_grid = network
+                _active_grid_snapshot_saver = capture_current_snapshot
 
         app.state.v02_adapter = v02_adapter
         app.include_router(
@@ -413,4 +445,11 @@ def create_app(
         raise
 
 
-app = create_app()
+def __getattr__(name: str) -> Any:
+    """PEP 562 懶載入預設 app，相容 `uvicorn src.api:app` 且避免匯入期搶鎖或受環境變數影響。"""
+    global _default_app
+    if name == "app":
+        if _default_app is None:
+            _default_app = create_app()
+        return _default_app
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

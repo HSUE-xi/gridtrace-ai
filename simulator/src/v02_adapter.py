@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import TypeAdapter, ValidationError
 
 from src.config_loader import load_json_config
+from src.mqtt_publisher import derive_rain_event_ids
 from src.opendss_runtime import run_on_opendss_thread
 from src.restoration import RestorationPlanner
 from src.schemas import RestorationPlan, SwitchAction
@@ -67,7 +68,12 @@ def _make_trial_id(request_id: str, index: int) -> str:
 
 
 def _parse_rfc3339(ts: str) -> datetime:
-    return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
+    if not isinstance(ts, str) or not ts:
+        raise ValueError("時間欄位必須為非空 RFC 3339 字串。")
+    parsed = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError(f"時間欄位必須包含時區（RFC 3339）：{ts!r}")
+    return parsed.astimezone(timezone.utc)
 
 
 def _bool_to_switch_literal(closed: bool) -> str:
@@ -202,6 +208,7 @@ class V02ContractAdapter:
             reply = SimulatorReply.model_validate(entry.get("reply"))
             if reply.command_id != cmd_id:
                 raise ValueError(f"command_cache 鍵 {cmd_id!r} 與 reply.command_id {reply.command_id!r} 不符。")
+            _parse_rfc3339(reply.completed_at)
             restored_commands[cmd_id] = (sig, reply)
 
         restored_trials: dict[tuple[str, str], tuple[str, TrialResult]] = {}
@@ -223,7 +230,10 @@ class V02ContractAdapter:
             result = TrialResult.model_validate(item.get("result"))
             if result.run_id != run_id or result.request_id != req_id:
                 raise ValueError("trial_cache 鍵與 result.run_id/request_id 不符。")
-            restored_trials[(run_id, req_id)] = (sig, result)
+            trial_key = (run_id, req_id)
+            if trial_key in restored_trials:
+                raise ValueError(f"trial_cache 包含重複鍵：{trial_key!r}")
+            restored_trials[trial_key] = (sig, result)
 
         restored_execs: dict[tuple[str, str], datetime] = {}
         for item in raw_execs:
@@ -241,7 +251,10 @@ class V02ContractAdapter:
                 or not completed_at
             ):
                 raise ValueError("execution_last_completed 項目缺少必要欄位。")
-            restored_execs[(run_id, exec_id)] = _parse_rfc3339(completed_at)
+            exec_key = (run_id, exec_id)
+            if exec_key in restored_execs:
+                raise ValueError(f"execution_last_completed 包含重複鍵：{exec_key!r}")
+            restored_execs[exec_key] = _parse_rfc3339(completed_at)
 
         # 全部驗證通過後才一次性覆寫記憶體狀態
         self._state_version = raw_version
@@ -305,15 +318,16 @@ class V02ContractAdapter:
         return energized, used_switches
 
     def _resolve_switch_asset_id(self, device_id: str) -> str:
-        """將 v0.2 device_id（如 SW-01）轉為內部開關 asset_id（如 SW_F1_CB）；亦相容直接傳入 asset_id。"""
+        """僅接受 v02_mapping.json 內已映射之 switch 裝置並轉為內部開關 asset_id。"""
         meta = self._device_to_asset.get(device_id)
-        if meta is not None:
-            if meta["kind"] != "switch":
-                raise HTTPException(422, f"設備 {device_id} 不是開關設備。")
-            return meta["asset_id"]
-        if device_id in self._grid.get_switch_ids():
-            return device_id
-        raise HTTPException(404, f"找不到開關設備 {device_id}。")
+        if meta is None:
+            raise HTTPException(404, f"找不到已映射之開關設備 {device_id}。")
+        if meta.get("kind") != "switch":
+            raise HTTPException(422, f"設備 {device_id} 不是開關設備。")
+        asset_id = str(meta["asset_id"])
+        if asset_id not in self._grid.get_switch_ids():
+            raise HTTPException(404, f"找不到開關設備 {device_id} 對應之電網資產 {asset_id}。")
+        return asset_id
 
     def _device_label(self, asset_id: str) -> str:
         return self._asset_to_device.get(asset_id, asset_id)
@@ -366,11 +380,18 @@ class V02ContractAdapter:
         wf = self._mapping.get("waveforms", {}).get(waveform_ref)
         if wf is None:
             raise HTTPException(404, f"找不到波形識別碼 {waveform_ref}。")
+        default_run_id = str(self._mapping.get("default_run_id", "RAIN-002"))
+        if run_id == default_run_id:
+            event_id = wf["event_id"]
+        elif waveform_ref == "WAVE-02":
+            event_id = derive_rain_event_ids(run_id)[0]
+        else:
+            event_id = wf["event_id"]
         return WaveformResponse(
             run_id=run_id,
             incident_id=wf["incident_id"],
             source_id=wf["source_id"],
-            event_id=wf["event_id"],
+            event_id=event_id,
             waveform_ref=waveform_ref,
             sample_rate_hz=int(wf["sample_rate_hz"]),
             voltage_v=[float(v) for v in wf["voltage_v"]],
@@ -456,34 +477,40 @@ class V02ContractAdapter:
         max_v = float(self._mapping.get("voltage_check_max_v", 231.0))
 
         # 產生候選方案：P1 = 實際對 fault_section 的 OpenDSS 隔離與轉供方案；
-        # 若有排除裝置（如 SW-03），另建一個經過排除裝置的對照候選 P2，清楚呈現排除理由。
+        # 若有排除開關裝置（含水位自動排除），另建一個經過排除開關的對照候選 P2，清楚呈現排除理由。
         raw_plans = self._planner.generate_plans(fault_section)
         base_plan = raw_plans[0]
         candidate_plans: list[tuple[str, str, RestorationPlan]] = [
             ("P1", _make_trial_id(request.request_id, 1), base_plan)
         ]
-        if request.excluded_devices:
-            blocked_dev = request.excluded_devices[0]
-            blocked_asset = self._device_to_asset.get(blocked_dev, {}).get("asset_id", blocked_dev)
+        blocked_switch_devs: list[str] = []
+        for dev_id in [*request.excluded_devices, *sorted(excluded_set)]:
+            if dev_id in blocked_switch_devs:
+                continue
+            meta = self._device_to_asset.get(dev_id)
+            if meta is not None and meta.get("kind") == "switch":
+                blocked_switch_devs.append(dev_id)
+
+        if blocked_switch_devs:
+            blocked_dev = blocked_switch_devs[0]
+            blocked_asset = str(self._device_to_asset[blocked_dev]["asset_id"])
             if blocked_asset in self._grid.get_switch_ids():
                 alt_actions = [
                     *base_plan.all_actions,
                     SwitchAction(asset_id=blocked_asset, closed=True, reason=f"測試經過禁用裝置 {blocked_dev}"),
                 ]
-            else:
-                alt_actions = list(base_plan.all_actions)
-            alt_plan = RestorationPlan(
-                plan_id="P2",
-                site_id=self._grid.site_id,
-                fault_asset_id=fault_section,
-                description=f"經過禁用裝置 {blocked_dev} 之備選路徑",
-                isolation_actions=list(base_plan.isolation_actions),
-                restoration_actions=list(base_plan.restoration_actions),
-                all_actions=alt_actions,
-                isolated_assets=list(base_plan.isolated_assets),
-                restored_assets=list(base_plan.restored_assets),
-            )
-            candidate_plans.append(("P2", _make_trial_id(request.request_id, 2), alt_plan))
+                alt_plan = RestorationPlan(
+                    plan_id="P2",
+                    site_id=self._grid.site_id,
+                    fault_asset_id=fault_section,
+                    description=f"經過禁用裝置 {blocked_dev} 之備選路徑",
+                    isolation_actions=list(base_plan.isolation_actions),
+                    restoration_actions=list(base_plan.restoration_actions),
+                    all_actions=alt_actions,
+                    isolated_assets=list(base_plan.isolated_assets),
+                    restored_assets=list(base_plan.restored_assets),
+                )
+                candidate_plans.append(("P2", _make_trial_id(request.request_id, 2), alt_plan))
 
         evaluated: list[TrialPlanResult] = []
         for plan_id, trial_id, plan in candidate_plans:
@@ -553,13 +580,19 @@ class V02ContractAdapter:
                 raise HTTPException(500, "試算完成後電網狀態還原驗證失敗。")
 
             if sim_res.is_safe:
-                steps = [
-                    TrialStep(
-                        device_id=self._device_label(act.asset_id),
-                        target="CLOSED" if act.closed else "OPEN",
+                steps: list[TrialStep] = []
+                running_switches = dict(current_switches)
+                for act in plan.all_actions:
+                    target_closed = bool(act.closed)
+                    if running_switches.get(act.asset_id) is target_closed:
+                        continue
+                    steps.append(
+                        TrialStep(
+                            device_id=self._device_label(act.asset_id),
+                            target="CLOSED" if target_closed else "OPEN",
+                        )
                     )
-                    for act in plan.all_actions
-                ]
+                    running_switches[act.asset_id] = target_closed
                 has_restored = len(plan.restored_assets) > 0
                 evaluated.append(
                     TrialPlanResult(
@@ -588,6 +621,12 @@ class V02ContractAdapter:
                 )
             else:
                 reason_text = "；".join(sim_res.violations[:3]) or "OpenDSS 潮流試算未通過安全限制"
+                raw_loading = float(sim_res.max_loading_pct)
+                safe_peak_load = (
+                    round(raw_loading, 2)
+                    if math.isfinite(raw_loading) and raw_loading >= 0.0
+                    else None
+                )
                 evaluated.append(
                     TrialPlanResult(
                         plan_id=plan_id,
@@ -597,7 +636,7 @@ class V02ContractAdapter:
                         reason=reason_text,
                         restored_users=0,
                         critical_sites=0,
-                        peak_load_pct=round(float(sim_res.max_loading_pct), 2),
+                        peak_load_pct=safe_peak_load,
                         check=None,
                     )
                 )
@@ -682,7 +721,6 @@ class V02ContractAdapter:
                 self._save_state()
             else:
                 self._grid.restore_state(previous)
-                self._execution_last_completed[exec_key] = completed_dt
                 self._command_cache[command.command_id] = (payload_sig, reply)
                 self._save_state()
         except Exception:

@@ -15,6 +15,7 @@ import math
 from collections import deque
 from typing import Any, Callable, Protocol
 
+from src.opendss_runtime import run_on_opendss_thread
 from src.schemas import (
     GridStateSnapshot,
     PlanEvaluateRequest,
@@ -226,74 +227,90 @@ class RestorationPlanner:
         fault_type: str | None = None,
         _post_action_hook: Callable[[], None] | None = None,
     ) -> PlanEvaluationResult:
-        """在 OpenDSS 中試算單一復電方案之電壓與負載率安全性，並保證完整還原狀態。"""
-        topology_before = self._grid.get_topology_spec()
-        limits = topology_before["limits"]
-        v_min_limit = (
-            float(voltage_min_pu) if voltage_min_pu is not None else float(limits["voltage_min_pu"])
-        )
-        v_max_limit = (
-            float(voltage_max_pu) if voltage_max_pu is not None else float(limits["voltage_max_pu"])
-        )
-        loading_limit = (
-            float(max_loading_limit_pct)
-            if max_loading_limit_pct is not None
-            else float(limits["max_loading_pct"])
-        )
+        """在 OpenDSS 中試算單一復電方案之電壓與負載率安全性，並保證執行緒原子性與完整還原狀態。"""
 
-        # 防狀態汙染鐵律：試算前先快照，任何情況下都在 finally 完整還原
-        snapshot = self._grid.snapshot_state()
-        telemetry: TelemetrySnapshot | None = None
-        try:
-            if load_scale is not None:
-                self._grid.set_load_scale(float(load_scale))
+        def _evaluate_atomic() -> PlanEvaluationResult:
+            topology_before = self._grid.get_topology_spec()
+            limits = topology_before["limits"]
+            v_min_limit = (
+                float(voltage_min_pu) if voltage_min_pu is not None else float(limits["voltage_min_pu"])
+            )
+            v_max_limit = (
+                float(voltage_max_pu) if voltage_max_pu is not None else float(limits["voltage_max_pu"])
+            )
+            loading_limit = (
+                float(max_loading_limit_pct)
+                if max_loading_limit_pct is not None
+                else float(limits["max_loading_pct"])
+            )
 
-            if rated_current_overrides:
-                for asset_id, rated_a in rated_current_overrides.items():
-                    self._grid.set_rated_current_override(asset_id, float(rated_a))
+            for field_name, val in (
+                ("voltage_min_pu", v_min_limit),
+                ("voltage_max_pu", v_max_limit),
+                ("max_loading_limit_pct", loading_limit),
+            ):
+                if not math.isfinite(val) or val < 0.0:
+                    raise ValueError(f"{field_name} 必須為非負有限數值，收到：{val}")
+            if v_min_limit > v_max_limit:
+                raise ValueError(
+                    f"電壓下限 ({v_min_limit}) 不得大於電壓上限 ({v_max_limit})。"
+                )
 
-            # 若試算目標為特定故障區段且目前尚未注入故障，於沙盒試算期間暫時注入以檢驗隔離完整性
-            if ensure_fault_applied and plan.fault_asset_id:
-                existing_fault_assets = {f.fault_asset_id for f in self._grid.get_active_faults()}
-                if plan.fault_asset_id not in existing_fault_assets:
-                    self._grid.apply_fault(
-                        section_id=plan.fault_asset_id,
-                        fault_type=fault_type,
-                        clear_existing=False,
-                    )
-
-            for action in plan.all_actions:
-                self._grid.set_switch_state(action.asset_id, action.closed)
-
-            if _post_action_hook is not None:
-                _post_action_hook()
-
-            telemetry = self._grid.solve_and_measure()
-        finally:
+            # 防狀態汙染鐵律：試算前先快照，任何情況下都在 finally 完整還原
+            snapshot = self._grid.snapshot_state()
+            telemetry: TelemetrySnapshot | None = None
             try:
-                self._grid.restore_state(snapshot)
-            except Exception as exc:
-                raise RuntimeError(f"復電試算結束後還原電網狀態失敗：{exc}") from exc
+                if load_scale is not None:
+                    self._grid.set_load_scale(float(load_scale))
 
-        # 驗證還原後四類狀態（開關、故障、負載倍率、額定電流覆寫）與試算前快照完全一致
-        restored_snapshot = self._grid.snapshot_state()
-        state_restored = (
-            restored_snapshot.switch_states == snapshot.switch_states
-            and restored_snapshot.active_faults == snapshot.active_faults
-            and restored_snapshot.load_scale == snapshot.load_scale
-            and restored_snapshot.rated_current_overrides == snapshot.rated_current_overrides
-        )
+                if rated_current_overrides:
+                    for asset_id, rated_a in rated_current_overrides.items():
+                        self._grid.set_rated_current_override(asset_id, float(rated_a))
 
-        assert telemetry is not None
-        return self._build_evaluation_result(
-            plan=plan,
-            topology=topology_before,
-            telemetry=telemetry,
-            v_min_limit=v_min_limit,
-            v_max_limit=v_max_limit,
-            loading_limit=loading_limit,
-            state_restored=state_restored,
-        )
+                # 若試算目標為特定故障區段且目前尚未注入故障，於沙盒試算期間暫時注入以檢驗隔離完整性
+                if ensure_fault_applied and plan.fault_asset_id:
+                    existing_fault_assets = {f.fault_asset_id for f in self._grid.get_active_faults()}
+                    if plan.fault_asset_id not in existing_fault_assets:
+                        self._grid.apply_fault(
+                            section_id=plan.fault_asset_id,
+                            fault_type=fault_type,
+                            clear_existing=False,
+                        )
+
+                for action in plan.all_actions:
+                    self._grid.set_switch_state(action.asset_id, action.closed)
+
+                if _post_action_hook is not None:
+                    _post_action_hook()
+
+                telemetry = self._grid.solve_and_measure()
+            finally:
+                try:
+                    self._grid.restore_state(snapshot)
+                except Exception as exc:
+                    raise RuntimeError(f"復電試算結束後還原電網狀態失敗：{exc}") from exc
+
+            # 驗證還原後四類狀態（開關、故障、負載倍率、額定電流覆寫）與試算前快照完全一致
+            restored_snapshot = self._grid.snapshot_state()
+            state_restored = (
+                restored_snapshot.switch_states == snapshot.switch_states
+                and restored_snapshot.active_faults == snapshot.active_faults
+                and restored_snapshot.load_scale == snapshot.load_scale
+                and restored_snapshot.rated_current_overrides == snapshot.rated_current_overrides
+            )
+
+            assert telemetry is not None
+            return self._build_evaluation_result(
+                plan=plan,
+                topology=topology_before,
+                telemetry=telemetry,
+                v_min_limit=v_min_limit,
+                v_max_limit=v_max_limit,
+                loading_limit=loading_limit,
+                state_restored=state_restored,
+            )
+
+        return run_on_opendss_thread(_evaluate_atomic)
 
     def evaluate_fault_restoration(
         self,
@@ -439,16 +456,6 @@ class RestorationPlanner:
                     return tuple(labels)
             return ("A", "B", "C")
 
-        for sec_id in plan.isolated_assets:
-            sec = sections_by_id.get(sec_id)
-            if sec:
-                sec_phases = _extract_expected_phases(sec)
-                for key in ("bus1", "bus2", "fault_bus"):
-                    if sec.get(key):
-                        bus_l = str(sec[key]).lower()
-                        isolated_buses.add(bus_l)
-                        expected_bus_phases.setdefault(bus_l, sec_phases)
-
         source_bus = str(topology["source"]["bus"]).lower()
         expected_energized_buses: set[str] = {source_bus}
         expected_bus_phases[source_bus] = _extract_expected_phases(topology.get("source"))
@@ -460,7 +467,27 @@ class RestorationPlanner:
                 if sec.get(key):
                     bus_l = str(sec[key]).lower()
                     expected_energized_buses.add(bus_l)
-                    expected_bus_phases.setdefault(bus_l, sec_phases)
+                    existing = expected_bus_phases.get(bus_l)
+                    if existing is None:
+                        expected_bus_phases[bus_l] = sec_phases
+                    else:
+                        merged = list(existing)
+                        for p in sec_phases:
+                            if p not in merged:
+                                merged.append(p)
+                        expected_bus_phases[bus_l] = tuple(merged)
+
+        # 排除與未隔離健康區段共用的母線，避免共用端點母線被誤判為「隔離未完成」
+        for sec_id in plan.isolated_assets:
+            sec = sections_by_id.get(sec_id)
+            if sec:
+                sec_phases = _extract_expected_phases(sec)
+                for key in ("bus1", "bus2", "fault_bus"):
+                    if sec.get(key):
+                        bus_l = str(sec[key]).lower()
+                        if bus_l not in expected_energized_buses:
+                            isolated_buses.add(bus_l)
+                            expected_bus_phases.setdefault(bus_l, sec_phases)
 
         # 1. 檢核隔離區段確實有量測且已失電、所有預期受電母線皆具完整預期相別量測且無缺相，並落於 [v_min_limit, v_max_limit]
         phase_voltages_lower = {

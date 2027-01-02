@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def _reject_dot_segments(value: str) -> str:
@@ -40,9 +40,9 @@ def format_utc_rfc3339(dt: datetime | None = None) -> str:
 
 
 class _StrictV02Model(BaseModel):
-    """v0.2 嚴格基底模型：拒絕額外鍵與 NaN/Inf。"""
+    """v0.2 嚴格基底模型：拒絕額外鍵、NaN/Inf 與不安全隱式轉型。"""
 
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, strict=True)
 
 
 class V02Measurements(_StrictV02Model):
@@ -108,6 +108,15 @@ class TrialPlanResult(_StrictV02Model):
     critical_sites: int = Field(ge=0)
     peak_load_pct: float | None = None
     check: TrialCheck | None = None
+
+    @model_validator(mode="after")
+    def _validate_failed_plan_invariants(self) -> TrialPlanResult:
+        if not self.passed:
+            if self.steps:
+                raise ValueError("不合格方案（passed=False）不可包含操作步驟（steps 必須為空）。")
+            if self.check is not None:
+                raise ValueError("不合格方案（passed=False）不可包含驗證條件（check 必須為 None）。")
+        return self
 
 
 class TrialResult(_StrictV02Model):

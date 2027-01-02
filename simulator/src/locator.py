@@ -70,6 +70,17 @@ class RuleBasedFaultLocator:
         """回傳動態載入之故障類別目錄。"""
         return self._fault_catalog
 
+    def _get_switch_baseline_current_a(self, switch_id: str) -> float | None:
+        """取得開關基準電流（依序讀取建構子覆寫、baseline_current_a 與 baseline_max_current_a）。"""
+        if switch_id in self._baseline_currents_a:
+            return self._baseline_currents_a[switch_id]
+        sw = self._switches_by_id.get(switch_id, {})
+        for key in ("baseline_current_a", "baseline_max_current_a"):
+            val = sw.get(key)
+            if val is not None:
+                return float(val)
+        return None
+
     def get_switch_threshold_a(
         self,
         switch_id: str,
@@ -99,9 +110,7 @@ class RuleBasedFaultLocator:
 
         ratio = float(self._limits.get("fault_current_ratio_threshold", 2.2))
         global_threshold = self._limits.get("fault_current_threshold_a")
-        baseline = self._baseline_currents_a.get(switch_id)
-        if baseline is None and sw.get("baseline_current_a") is not None:
-            baseline = float(sw["baseline_current_a"])
+        baseline = self._get_switch_baseline_current_a(switch_id)
 
         if baseline is not None and (
             self._use_ratio_threshold
@@ -167,7 +176,9 @@ class RuleBasedFaultLocator:
             is_closed = bool(effective_switch_states.get(sw_id, False))
             threshold_a = max(self.get_switch_threshold_a(sw_id, request.fault_threshold_a), 1e-6)
             thresholds_used[sw_id] = threshold_a
-            current_a = currents.get(sw_id, 0.0)
+            if sw_id not in currents:
+                continue
+            current_a = currents[sw_id]
 
             # 開啟狀態的開關不應列入故障電流觸發（防雜訊誤判）
             if not is_closed:
@@ -179,7 +190,7 @@ class RuleBasedFaultLocator:
             if current_a >= threshold_a:
                 triggered_switches.append(sw_id)
                 ratio_note = ""
-                baseline = self._baseline_currents_a.get(sw_id, sw.get("baseline_current_a"))
+                baseline = self._get_switch_baseline_current_a(sw_id)
                 if baseline is not None and float(baseline) > 0:
                     ratio_note = f"，為基準電流 {current_a / float(baseline):.2f}x"
                 evidence.append(
@@ -278,16 +289,29 @@ class RuleBasedFaultLocator:
             or best_sw
         )
 
-        # 檢查直接下游未觸發開關作為隔離邊界佐證
+        # 檢查直接下游未觸發開關作為隔離邊界佐證（缺測開關絕不可視為 0.00 A）
         direct_downstream = sorted(downstream_map.get(best_sw, set()))
+        measured_downstream: list[str] = []
+        missing_downstream: list[str] = []
         for d_sw in direct_downstream:
-            d_i = currents.get(d_sw, 0.0)
-            d_th = thresholds_used.get(d_sw, 0.0)
-            evidence.append(
-                f"下游相鄰開關 {d_sw} 電流 {d_i:.2f} A < 門檻 {d_th:.2f} A（確認故障位於其上游區段 {suspected_asset_id}）"
-            )
+            if d_sw in currents:
+                measured_downstream.append(d_sw)
+                d_i = currents[d_sw]
+                d_th = thresholds_used.get(d_sw, 0.0)
+                evidence.append(
+                    f"下游相鄰開關 {d_sw} 電流 {d_i:.2f} A < 門檻 {d_th:.2f} A（確認故障位於其上游區段 {suspected_asset_id}）"
+                )
+            else:
+                missing_downstream.append(d_sw)
+                evidence.append(
+                    f"下游相鄰開關 {d_sw} 缺少電流量測值，無法排除故障位於更下游區段。"
+                )
         if not direct_downstream:
             evidence.append(f"開關 {best_sw} 為該分支末端監測點，無更下游非聯絡開關。")
+
+        has_downstream_boundary = bool(direct_downstream) and not missing_downstream
+        all_downstream_missing = bool(direct_downstream) and not measured_downstream
+        partial_downstream_missing = bool(missing_downstream) and bool(measured_downstream)
 
         # 選填節點電壓壓降佐證
         voltage_confirmed = False
@@ -320,9 +344,11 @@ class RuleBasedFaultLocator:
             confidence = self._compute_confidence(
                 margin_ratio=margin_ratio,
                 upstream_consistent=bool(upstream_ok),
-                has_downstream_boundary=bool(direct_downstream),
+                has_downstream_boundary=has_downstream_boundary,
                 voltage_confirmed=voltage_confirmed,
                 ambiguous=True,
+                all_downstream_missing=all_downstream_missing,
+                partial_downstream_missing=partial_downstream_missing,
             )
             reasons.append(
                 "偵測到雙電源閉環供電（聯絡開關閉合且多條饋線出口同時閉合），"
@@ -333,14 +359,28 @@ class RuleBasedFaultLocator:
             confidence = self._compute_confidence(
                 margin_ratio=margin_ratio,
                 upstream_consistent=bool(upstream_ok),
-                has_downstream_boundary=bool(direct_downstream),
+                has_downstream_boundary=has_downstream_boundary,
                 voltage_confirmed=voltage_confirmed,
                 ambiguous=False,
+                all_downstream_missing=all_downstream_missing,
+                partial_downstream_missing=partial_downstream_missing,
             )
-            reasons.append(
-                f"最下游觸發開關為 {best_sw}（{currents.get(best_sw, 0.0):.2f} A），"
-                f"其下游開關皆未越限，故研判故障位於區段 {suspected_asset_id}。"
-            )
+            if all_downstream_missing:
+                reasons.append(
+                    f"最下游觸發開關為 {best_sw}（{currents.get(best_sw, 0.0):.2f} A），"
+                    f"但其直接下游相鄰開關 {', '.join(missing_downstream)} 皆缺少電流量測，"
+                    f"無法排除故障位於更下游區段，暫估為區段 {suspected_asset_id} 並已降低信心值。"
+                )
+            elif partial_downstream_missing:
+                reasons.append(
+                    f"最下游觸發開關為 {best_sw}（{currents.get(best_sw, 0.0):.2f} A），"
+                    f"已收測下游開關未越限，故暫研判故障位於區段 {suspected_asset_id}。"
+                )
+            else:
+                reasons.append(
+                    f"最下游觸發開關為 {best_sw}（{currents.get(best_sw, 0.0):.2f} A），"
+                    f"其下游開關皆未越限，故研判故障位於區段 {suspected_asset_id}。"
+                )
         else:
             status = "ambiguous"
             other_sections = [
@@ -354,13 +394,20 @@ class RuleBasedFaultLocator:
             confidence = self._compute_confidence(
                 margin_ratio=margin_ratio,
                 upstream_consistent=bool(upstream_ok),
-                has_downstream_boundary=bool(direct_downstream),
+                has_downstream_boundary=has_downstream_boundary,
                 voltage_confirmed=voltage_confirmed,
                 ambiguous=True,
+                all_downstream_missing=all_downstream_missing,
+                partial_downstream_missing=partial_downstream_missing,
             )
             reasons.append(
                 f"偵測到多條分支或饋線同時出現最下游越限開關（候選區段：{', '.join(other_sections)}），"
                 f"優先回報綜合評分最高之 {suspected_asset_id}，建議進一步複核是否為多重故障。"
+            )
+
+        if partial_downstream_missing or (missing_downstream and (loop_hit or len(terminal_candidates) > 1)):
+            reasons.append(
+                f"注意：下游相鄰開關 {', '.join(missing_downstream)} 缺少電流量測，無法完全排除更下游區段故障，已酌降信心值。"
             )
 
         if missing_upstream:
@@ -717,6 +764,8 @@ class RuleBasedFaultLocator:
         has_downstream_boundary: bool,
         voltage_confirmed: bool,
         ambiguous: bool,
+        all_downstream_missing: bool = False,
+        partial_downstream_missing: bool = False,
     ) -> float:
         """依據過流裕度、上下游拓樸一致性與電壓佐證計算定位信心分數（0.0~1.0）。"""
         if margin_ratio >= 5.0:
@@ -734,6 +783,10 @@ class RuleBasedFaultLocator:
             score += 0.02
         if not upstream_consistent:
             score -= 0.15
+        if all_downstream_missing:
+            score -= 0.25
+        elif partial_downstream_missing:
+            score -= 0.10
         if ambiguous:
             score -= 0.25
 

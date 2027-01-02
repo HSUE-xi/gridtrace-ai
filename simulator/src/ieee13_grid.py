@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import math
-import os
 from copy import deepcopy
 from datetime import datetime, timezone
 from itertools import count
@@ -204,9 +203,15 @@ class IEEE13Grid:
 
         def _do() -> None:
             dss = get_dss()
-            self._load_scale = float(scale)
-            self._ensure_model_loaded()
-            dss.Solution.LoadMult(self._load_scale)
+            prev_scale = self._load_scale
+            try:
+                self._load_scale = float(scale)
+                self._ensure_model_loaded()
+                dss.Solution.LoadMult(self._load_scale)
+            except Exception:
+                self._load_scale = prev_scale
+                self._needs_rebuild = True
+                raise
 
         run_on_opendss_thread(_do)
 
@@ -224,28 +229,73 @@ class IEEE13Grid:
         return run_on_opendss_thread(_do)
 
     def restore_state(self, snapshot: GridStateSnapshot) -> None:
-        """依快照完整還原 IEEE 13-Bus 狀態（含開關、故障與中繼 metadata）。"""
+        """依快照完整還原 IEEE 13-Bus 狀態（含開關、故障與中繼 metadata），失敗時回滾記憶體狀態。"""
         if snapshot.site_id != self._site_id:
             raise ValueError(
                 f"快照場域不符：預期 '{self._site_id}'，收到 '{snapshot.site_id}'"
             )
+        unknown_switches = set(snapshot.switch_states) - set(self._switches_by_id)
+        if unknown_switches:
+            raise ValueError(f"快照包含未知開關：{sorted(unknown_switches)}")
+
+        load_scale = float(snapshot.load_scale)
+        if not math.isfinite(load_scale) or load_scale <= 0:
+            raise ValueError(f"快照負載倍率必須為大於 0 的有限數值，收到：{snapshot.load_scale}")
+
+        validated_overrides: dict[str, float] = {}
+        for asset_id, val in snapshot.rated_current_overrides.items():
+            rated_a = float(val)
+            if not math.isfinite(rated_a) or rated_a <= 0:
+                raise ValueError(
+                    f"快照設備 '{asset_id}' 額定電流必須為大於 0 的有限數值，收到：{val}"
+                )
+            validated_overrides[str(asset_id)] = rated_a
+
+        for fault in snapshot.active_faults:
+            if not math.isfinite(float(fault.r_ohm)) or float(fault.r_ohm) <= 0:
+                raise ValueError(
+                    f"快照故障電阻 r_ohm 必須為大於 0 的有限數值，收到：{fault.r_ohm}"
+                )
+
+        expected_switches = {
+            sw_id: bool(snapshot.switch_states.get(sw_id, sw["normally_closed"]))
+            for sw_id, sw in self._switches_by_id.items()
+        }
 
         def _do() -> None:
-            self._switch_states = {
-                sw_id: bool(snapshot.switch_states.get(sw_id, sw["normally_closed"]))
-                for sw_id, sw in self._switches_by_id.items()
-            }
-            self._active_faults = [fault.model_copy(deep=True) for fault in snapshot.active_faults]
-            cache_key = self._make_fault_cache_key(self._active_faults)
-            if cache_key in self._fault_metadata_cache:
-                self._last_fault_metadata = deepcopy(self._fault_metadata_cache[cache_key])
-            else:
-                self._last_fault_metadata = [
-                    self._build_fault_metadata(fault) for fault in self._active_faults
-                ]
-            self._load_scale = float(snapshot.load_scale)
-            self._rated_current_overrides = dict(snapshot.rated_current_overrides)
-            self._rebuild_opendss_model()
+            prev_switches = dict(self._switch_states)
+            prev_faults = [f.model_copy(deep=True) for f in self._active_faults]
+            prev_meta = deepcopy(self._last_fault_metadata)
+            prev_scale = self._load_scale
+            prev_overrides = dict(self._rated_current_overrides)
+
+            try:
+                self._switch_states = dict(expected_switches)
+                self._active_faults = [fault.model_copy(deep=True) for fault in snapshot.active_faults]
+                cache_key = self._make_fault_cache_key(self._active_faults)
+                if cache_key in self._fault_metadata_cache:
+                    self._last_fault_metadata = deepcopy(self._fault_metadata_cache[cache_key])
+                else:
+                    self._last_fault_metadata = [
+                        self._build_fault_metadata(fault) for fault in self._active_faults
+                    ]
+                self._load_scale = load_scale
+                self._rated_current_overrides = dict(validated_overrides)
+                self._rebuild_opendss_model()
+
+                restored_switches = self.get_switch_states()
+                if restored_switches != expected_switches:
+                    raise RuntimeError(
+                        f"OpenDSS 開關狀態還原不一致：預期 {expected_switches}，實際 {restored_switches}"
+                    )
+            except Exception:
+                self._switch_states = prev_switches
+                self._active_faults = prev_faults
+                self._last_fault_metadata = prev_meta
+                self._load_scale = prev_scale
+                self._rated_current_overrides = prev_overrides
+                self._needs_rebuild = True
+                raise
 
         run_on_opendss_thread(_do)
 
@@ -286,9 +336,17 @@ class IEEE13Grid:
     def clear_faults(self) -> None:
         """清除所有注入故障並重建乾淨的基準電路。"""
         def _do() -> None:
-            self._active_faults = []
-            self._last_fault_metadata = []
-            self._rebuild_opendss_model()
+            prev_faults = list(self._active_faults)
+            prev_meta = deepcopy(self._last_fault_metadata)
+            try:
+                self._active_faults = []
+                self._last_fault_metadata = []
+                self._rebuild_opendss_model()
+            except Exception:
+                self._active_faults = prev_faults
+                self._last_fault_metadata = prev_meta
+                self._needs_rebuild = True
+                raise
 
         run_on_opendss_thread(_do)
 
@@ -315,8 +373,8 @@ class IEEE13Grid:
         resolved_r_ohm = float(
             r_ohm if r_ohm is not None else spec.default_params.get("r_ohm", 0.1)
         )
-        if resolved_r_ohm <= 0:
-            raise ValueError(f"故障電阻 r_ohm 必須大於 0，收到：{resolved_r_ohm}")
+        if not math.isfinite(resolved_r_ohm) or resolved_r_ohm <= 0:
+            raise ValueError(f"故障電阻 r_ohm 必須為大於 0 的有限數值，收到：{resolved_r_ohm}")
 
         requested_phases = int(
             phases if phases is not None else spec.default_params.get("phases", 3)
@@ -366,18 +424,25 @@ class IEEE13Grid:
         }
 
         def _do() -> dict[str, Any]:
-            if clear_existing:
-                self._active_faults = [fault_record]
-                self._last_fault_metadata = [meta]
-            else:
-                self._active_faults.append(fault_record)
-                self._last_fault_metadata.append(meta)
+            prev_faults = list(self._active_faults)
+            prev_meta = deepcopy(self._last_fault_metadata)
+            try:
+                if clear_existing:
+                    self._active_faults = [fault_record]
+                    self._last_fault_metadata = [meta]
+                else:
+                    self._active_faults.append(fault_record)
+                    self._last_fault_metadata.append(meta)
 
-            cache_key = self._make_fault_cache_key(self._active_faults)
-            self._fault_metadata_cache[cache_key] = deepcopy(self._last_fault_metadata)
-
-            self._rebuild_opendss_model()
-            return meta
+                self._rebuild_opendss_model()
+                cache_key = self._make_fault_cache_key(self._active_faults)
+                self._fault_metadata_cache[cache_key] = deepcopy(self._last_fault_metadata)
+                return meta
+            except Exception:
+                self._active_faults = prev_faults
+                self._last_fault_metadata = prev_meta
+                self._needs_rebuild = True
+                raise
 
         return run_on_opendss_thread(_do)
 
@@ -391,8 +456,7 @@ class IEEE13Grid:
 
     def _solve_and_measure_on_thread(self) -> TelemetrySnapshot:
         dss = get_dss()
-        # 每次求解前強制以最新狀態重建（避免其他模組覆寫 OpenDSS 全域 Circuit）
-        self._rebuild_opendss_model()
+        self._ensure_model_loaded()
         dss.Solution.LoadMult(self._load_scale)
         dss.Solution.Solve()
         converged = bool(dss.Solution.Converged())
@@ -405,7 +469,10 @@ class IEEE13Grid:
         line_measurements, line_loading_pct = self._measure_lines(switch_measurements)
 
         energized_voltages = [
-            v for v in bus_voltages_pu.values() if v > _ENERGIZED_PU_EPSILON
+            v
+            for bus_name, v in bus_voltages_pu.items()
+            if bus_phase_voltages_pu.get(bus_name)
+            and max(bus_phase_voltages_pu[bus_name].values()) > _ENERGIZED_PU_EPSILON
         ]
         min_v = round(min(energized_voltages), 4) if energized_voltages else None
         max_v = round(max(energized_voltages), 4) if energized_voltages else None
@@ -420,6 +487,7 @@ class IEEE13Grid:
             bus_voltages_pu=bus_voltages_pu,
             switch_measurements=switch_measurements,
             line_measurements=line_measurements,
+            bus_phase_voltages_pu=bus_phase_voltages_pu,
         )
 
         primary_fault = self._active_faults[0] if self._active_faults else None
@@ -460,19 +528,23 @@ class IEEE13Grid:
         ):
             self._rebuild_opendss_model()
 
+    def _run_dss(self, command: str) -> None:
+        """執行單筆 OpenDSS 指令，若回傳錯誤立即拋出例外避免靜默失真。"""
+        dss = get_dss()
+        dss.Text.Command(command)
+        err = dss.Error.Description()
+        if err:
+            raise RuntimeError(f"OpenDSS 指令執行失敗 [{command}]：{err}")
+
     def _rebuild_opendss_model(self) -> None:
-        """重新編譯官方 IEEE13Nodeckt.dss 並套用當前開關與故障狀態。"""
+        """以 Redirect 重建官方 IEEE13Nodeckt.dss（不變動程序 CWD）並套用開關與故障狀態。"""
         global _ACTIVE_IEEE13_INSTANCE_ID
         dss = get_dss()
-        orig_cwd = os.getcwd()
-        dss_dir = self._dss_entry_path.parent
-        dss_file = self._dss_entry_path.name
-        try:
-            os.chdir(dss_dir)
-            dss.Text.Command("Clear")
-            dss.Text.Command(f'Compile "{dss_file}"')
-        finally:
-            os.chdir(orig_cwd)
+        if hasattr(dss.Basic, "AllowChangeDir"):
+            dss.Basic.AllowChangeDir(False)
+        abs_path = str(self._dss_entry_path.resolve())
+        self._run_dss("Clear")
+        self._run_dss(f'Redirect "{abs_path}"')
 
         dss.Solution.LoadMult(self._load_scale)
 
@@ -480,7 +552,7 @@ class IEEE13Grid:
             self._apply_switch_command(sw_id, bool(closed))
 
         for idx, fault in enumerate(self._active_faults, start=1):
-            dss.Text.Command(self._format_fault_command(f"FLT_IEEE13_{idx}", fault))
+            self._run_dss(self._format_fault_command(f"FLT_IEEE13_{idx}", fault))
 
         self._needs_rebuild = False
         _ACTIVE_IEEE13_INSTANCE_ID = self._instance_id
@@ -512,12 +584,11 @@ class IEEE13Grid:
 
     def _apply_switch_command(self, switch_id: str, closed: bool) -> None:
         """對 OpenDSS 對應的 Line 或 Transformer 元件套用開關啟閉狀態。"""
-        dss = get_dss()
         dss_elem = str(self._switches_by_id[switch_id]["dss_element"])
         if closed:
-            dss.Text.Command(f"Close {dss_elem} term=1")
+            self._run_dss(f"Close {dss_elem} term=1")
         else:
-            dss.Text.Command(f"Open {dss_elem} term=1")
+            self._run_dss(f"Open {dss_elem} term=1")
 
     def _measure_bus_voltages(self) -> tuple[dict[str, float], dict[str, dict[str, float]]]:
         """量測 IEEE 13-Bus 所有節點電壓（標么值 pu）。"""
@@ -531,13 +602,14 @@ class IEEE13Grid:
             mag_ang = dss.Bus.puVmagAngle()
             phase_map: dict[str, float] = {}
             for i, node in enumerate(nodes):
-                if node in _PHASE_LABELS:
+                if node in _PHASE_LABELS and 2 * i < len(mag_ang):
                     pu_val = float(mag_ang[2 * i])
                     phase_map[_PHASE_LABELS[node]] = round(pu_val, 4)
             bus_phase_voltages_pu[bus_name] = phase_map
             if phase_map:
+                max_pu = max(phase_map.values())
                 min_pu = min(phase_map.values())
-                bus_voltages_pu[bus_name] = round(min_pu if min_pu > _ENERGIZED_PU_EPSILON else 0.0, 4)
+                bus_voltages_pu[bus_name] = 0.0 if max_pu <= _ENERGIZED_PU_EPSILON else round(min_pu, 4)
             else:
                 bus_voltages_pu[bus_name] = 0.0
 
@@ -565,7 +637,7 @@ class IEEE13Grid:
 
             phase_map: dict[str, float] = {}
             for i, phase_num in enumerate(term1_nodes):
-                if i < n_conds_per_term and phase_num in _PHASE_LABELS:
+                if i < n_conds_per_term and phase_num in _PHASE_LABELS and 2 * i < len(mag_ang):
                     curr = float(mag_ang[2 * i])
                     if curr < _CURRENT_ZERO_EPSILON:
                         curr = 0.0
@@ -622,6 +694,7 @@ class IEEE13Grid:
         bus_voltages_pu: dict[str, float],
         switch_measurements: dict[str, SwitchMeasurement],
         line_measurements: dict[str, LineMeasurement],
+        bus_phase_voltages_pu: dict[str, dict[str, float]] | None = None,
     ) -> list[str]:
         """整理潮流不收斂、電壓越限或開關／線路過載異常訊息。"""
         anomalies: list[str] = []
@@ -634,7 +707,13 @@ class IEEE13Grid:
             anomalies.append("OpenDSS 潮流未收斂")
 
         for bus_name, pu in bus_voltages_pu.items():
-            if pu <= _ENERGIZED_PU_EPSILON:
+            if bus_phase_voltages_pu is not None:
+                phase_map = bus_phase_voltages_pu.get(bus_name) or {}
+                is_deenergized = (not phase_map) or max(phase_map.values()) <= _ENERGIZED_PU_EPSILON
+            else:
+                is_deenergized = pu <= _ENERGIZED_PU_EPSILON
+
+            if is_deenergized:
                 anomalies.append(f"節點 {bus_name} 失電 (0.0 pu)")
             elif pu < v_min:
                 anomalies.append(f"節點 {bus_name} 電壓過低 ({pu:.4f} pu < {v_min:.2f} pu)")

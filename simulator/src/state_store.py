@@ -31,6 +31,17 @@ _PROCESS_LOCK_GUARD = threading.Lock()
 _ACTIVE_STATE_PATHS: set[Path] = set()
 
 
+def _reset_state_locks_after_fork() -> None:
+    """POSIX fork 子程序初始化時重置鎖定守衛並清空父程序殘留狀態檔集合。"""
+    global _PROCESS_LOCK_GUARD
+    _PROCESS_LOCK_GUARD = threading.Lock()
+    _ACTIVE_STATE_PATHS.clear()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_state_locks_after_fork)
+
+
 def _acquire_os_lock(lock_file: BinaryIO) -> None:
     """對鎖定檔取得非阻塞排他檔案鎖（支援 Windows 與 POSIX）。"""
     if os.name == "nt":
@@ -88,7 +99,6 @@ class SimulatorStateStore:
         self._lock_path = self._path.with_name(f"{self._path.name}.lock")
         self._lock_handle: BinaryIO | None = None
         self._locked = False
-        atexit.register(self.release_lock)
 
     @property
     def path(self) -> Path:
@@ -96,9 +106,9 @@ class SimulatorStateStore:
 
     def acquire_lock(self) -> None:
         """取得同程序與跨程序單一寫入者排他鎖（B6：防止兩個實例共用狀態檔互相覆寫）。"""
-        if self._locked:
-            return
         with _PROCESS_LOCK_GUARD:
+            if self._locked:
+                return
             if self._path in _ACTIVE_STATE_PATHS:
                 raise RuntimeError(f"模擬器狀態檔 {self._path} 已被同程序另一個實例獨占鎖定。")
             self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -114,14 +124,16 @@ class SimulatorStateStore:
             self._lock_handle = handle
             self._locked = True
             _ACTIVE_STATE_PATHS.add(self._path)
+            atexit.register(self.release_lock)
 
     def release_lock(self) -> None:
-        """釋放狀態檔排他鎖。"""
+        """釋放狀態檔排他鎖並反註冊 atexit 回呼以防實例洩漏。"""
         with _PROCESS_LOCK_GUARD:
             if not self._locked:
                 return
             self._locked = False
             _ACTIVE_STATE_PATHS.discard(self._path)
+            atexit.unregister(self.release_lock)
             handle = self._lock_handle
             self._lock_handle = None
             if handle is not None:
