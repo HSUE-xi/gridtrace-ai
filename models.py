@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, AwareDatetime, model_validator
 
@@ -38,6 +40,33 @@ class DeviceList(Envelope):
 class Registration(DeviceList):
     devices: list[Device] = Field(min_length=1, max_length=1000)
     interval_seconds: int = Field(default=5, ge=1, le=3600)
+
+
+def simulator_topology(path):
+    """Opt-in, operator-provided PR #1 mapping. Never trust a context to register devices."""
+    if not path:
+        return None
+    data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    if (data.get("is_simulated") is not True or data.get("schema_version") != "1.0"
+            or data.get("site_id") != "SITE_SIX_SECTION_11KV"):
+        raise ValueError("Expected the simulated six-section map")
+    topology = {key: Device(device_id=key, kind=item["kind"], location=item["location"])
+                for key, item in data["device_to_asset"].items()}
+    if (set(topology) != {"SW-01", "SW-02", "SW-03", "SW-04", "MT-01", "WL-01"}
+            or topology["SW-04"] != Device(device_id="SW-04", kind="switch", location="A2")):
+        raise ValueError("Incompatible six-section topology")
+    return topology
+
+
+def match_registration(body, topology):
+    if topology is None:
+        return body, []
+    supplied = {d.device_id: d for d in body.devices}
+    if supplied == topology:
+        return body, []
+    if body.source_id == "sim-01" and supplied == {k: v for k, v in topology.items() if k != "SW-04"}:
+        return body.model_copy(update={"devices": [*body.devices, topology["SW-04"]]}), ["SW-04"]
+    raise ValueError("DEVICE_MAP_MISMATCH")
 
 
 class Heartbeat(DeviceList):

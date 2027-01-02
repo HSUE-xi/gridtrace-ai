@@ -7,7 +7,7 @@ from typing import Literal, Annotated
 from fastapi import FastAPI, APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime
 from sqlalchemy import select, func, and_
-from models import Registration, ID
+from models import Registration, ID, match_registration, simulator_topology
 from storage import Store, meta, events, runs, logs, event_view
 from state import stamp
 from receiver import receiver
@@ -38,6 +38,7 @@ def slice_items(items, bounds):
 
 
 def make_app(db, mqtt_enabled=False):
+    topology = simulator_topology(os.getenv("GRIDTRACE_SIM_MAPPING"))
     @asynccontextmanager
     async def lifespan(app):
         meta.create_all(db.engine)
@@ -90,7 +91,14 @@ def make_app(db, mqtt_enabled=False):
 
     @api.post(base + "/devices", dependencies=[Depends(allow("simulator"))])
     def register(run_id: ID, body: Registration):
-        return db.register(run_id, body)
+        try:
+            canonical, added = match_registration(body, topology)
+        except ValueError as exc:
+            raise HTTPException(422, "DEVICE_MAP_MISMATCH") from exc
+        result = db.register(run_id, canonical)
+        if added:
+            result["supplemented"] = added
+        return result
 
     @api.get("/runs")
     def list_runs(bounds: Page):

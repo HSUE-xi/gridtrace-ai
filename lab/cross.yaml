@@ -1,0 +1,65 @@
+# Overlay only: relative paths are resolved under the read-only platform checkout.
+services:
+  postgres:
+    environment:
+      POSTGRES_USER: postgres
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?}
+    volumes:
+      - ${GT_LAB}/cross.sql:/docker-entrypoint-initdb.d/10-app.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "gridtrace"]
+    mem_limit: 384m
+  mosquitto:
+    # The backend health check and probe verify real authenticated operation.
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1"]
+    mem_limit: 96m
+  backend:
+    image: gtcross-backend:local
+    ports: !reset []
+    restart: "no"
+    command: ["python", "-B", "platform_start.py"]
+    volumes:
+      - ./deploy/backend/start.py:/app/platform_start.py:ro
+      - ./receiver.py:/app/receiver.py:ro
+      - ./simulator/configs/v02_mapping.json:/mapping.json:ro
+    environment:
+      DATABASE_URL: postgresql+psycopg://gt_app:${APP_DB_PASSWORD}@postgres:5432/gridtrace
+      GRIDTRACE_SIM_MAPPING: /mapping.json
+    mem_limit: 384m
+    cpus: 1
+  simulator:
+    image: gtcross-simulator:local
+    ports: !reset []
+    environment:
+      SIMULATOR_ALLOW_HTTP_CONTROL: "false"
+    mem_limit: 640m
+    cpus: 1
+  normal:
+    image: gtcross-simulator:local
+    networks: [app]
+    environment:
+      SIMULATOR_ALLOW_HTTP_CONTROL: "false"
+    volumes:
+      - ${GT_LAB}/normal_case.py:/app/simulator/normal_case.py:ro
+    command: ["python","-B","-m","normal_case"]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request as u; u.urlopen('http://127.0.0.1:8003/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+    mem_limit: 640m
+    cpus: 1
+  model:
+    image: gtcross-mocks:local
+    ports: !reset []
+    mem_limit: 96m
+  agent:
+    image: gtcross-mocks:local
+    ports: !reset []
+    mem_limit: 96m
+networks:
+  bus:
+    internal: true
+  app:
+    internal: true
