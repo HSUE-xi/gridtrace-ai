@@ -11,7 +11,7 @@
 - Git
 - Docker Desktop，並保持開啟。Compose 需支援 `docker compose up --wait`
 
-不需要另外安裝 Python、PostgreSQL、Mosquitto 或 OpenDSS。電腦的 1883、8000、8001、8002、8003 埠要先空出來。
+不需要另外安裝 Python、PostgreSQL、Mosquitto 或 OpenDSS。電腦的 8000、8001、8002、8003 埠要先空出來。
 
 ### 2. 建立 .env
 
@@ -50,7 +50,7 @@ docker compose up -d --build --wait
 |simulator|http://127.0.0.1:8003/docs|`http://simulator:8003`|OpenDSS 模擬器|
 |model|http://127.0.0.1:8002/health|`http://model:8002`|**假服務**，不看請求內容，固定回 RAIN-002 範例|
 |agent|http://127.0.0.1:8001/health|`http://agent:8001`|**假服務**，只有健康檢查|
-|mosquitto|`127.0.0.1:1883`|`mosquitto:1883`|MQTT，必須登入|
+|mosquitto|預設不開放，見第 7 節|`mosquitto:1883`|MQTT，必須登入，只有 backend 和 simulator 連得到|
 |postgres|不開放|`postgres:5432`|只有 backend 連得到|
 
 ### 4. 登入帳號
@@ -84,7 +84,25 @@ docker compose logs -f backend
 
 `-f` 會持續顯示，按 `Ctrl+C` 離開。把 `backend` 換成其他服務名稱，就能看該服務的紀錄。
 
-### 7. 停止
+### 7. 從自己的電腦連 MQTT（除錯用）
+
+平常不需要。要用電腦上的 MQTT 工具，或在 Docker 外執行模擬器時，才開放 `127.0.0.1:1883`：
+
+```powershell
+docker compose -f compose.yaml -f compose.debug.yaml up -d --wait
+```
+
+連線要用 MQTT 帳號 `backend` 或 `simulator`，密碼在自己的 `.env`。[CONTRACT.md](CONTRACT.md)「本機三步驗收」的 `mosquitto_pub` 指令也要先開啟這個模式，並加上帳號密碼。
+
+用完切回預設，1883 就會關閉：
+
+```powershell
+docker compose up -d --wait
+```
+
+兩次切換都會重建 mosquitto，後端會自動重新連線，資料會保留。
+
+### 8. 停止
 
 ```powershell
 docker compose stop
@@ -92,7 +110,7 @@ docker compose stop
 
 事件和帳號都會保留，下次用第 3 步的指令啟動。**不要執行 `docker compose down -v`**，它會刪除資料庫。
 
-### 8. 把假服務換成真的
+### 9. 把假服務換成真的
 
 以 model 為例，agent 做法相同，埠是 8001：
 
@@ -109,7 +127,7 @@ docker compose stop
 - **模擬器狀態：** 開關狀態只存在記憶體，重啟或重建後歸零。模擬器當掉時不會自動重啟，請先用 `docker compose logs simulator` 留下紀錄，再執行第 3 步。
 - **後端寫入失敗：** 後端會中斷 MQTT 並變成 unhealthy，但不會自動重啟。排除原因後執行 `docker compose restart backend`。
 - **模擬器的開關 API 沒有身分驗證：** agent 和 simulator 在同一個網路，因此 agent 目前可以直接操作模擬開關。
-- **agent 仍碰得到 MQTT 的埠：** agent 用服務名稱找不到 mosquitto，但 1883 對主機開放，所以它用 IP 或經由主機仍能建立連線，只靠帳密擋住。不要把 MQTT 密碼交給 agent 或 model。
+- **除錯模式會降低隔離：** 預設情況下 agent 和 model 連不到 mosquitto。用第 7 節開放 1883 期間，它們用 IP 或經由主機就碰得到，只靠帳密擋住。用完請切回預設，也不要把 MQTT 密碼交給 agent 或 model。
 - **重送測試：** `examples/v0.2/event.json` 的事件編號固定，資料又會保留，所以只有第一次送會增加一筆，之後都不會增加。
 
 ## 本機執行

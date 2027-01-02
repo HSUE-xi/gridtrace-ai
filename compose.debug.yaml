@@ -1,0 +1,6 @@
+# 除錯用：把 MQTT 開放給自己的電腦。用法見 README「從自己的電腦連 MQTT」。
+# 開啟期間 agent 和 model 也能碰到 1883，只靠帳密擋住，用完請切回預設。
+services:
+  mosquitto:
+    ports:
+      - "127.0.0.1:1883:1883"

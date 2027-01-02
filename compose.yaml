@@ -26,8 +26,7 @@ services:
     environment:
       MQTT_BACKEND_PASSWORD: ${MQTT_BACKEND_PASSWORD:?請先依 README 建立 .env}
       MQTT_SIMULATOR_PASSWORD: ${MQTT_SIMULATOR_PASSWORD:?請先依 README 建立 .env}
-    ports:
-      - "127.0.0.1:1883:1883"
+    # 預設不對主機開放，需要時用 compose.debug.yaml。
     volumes:
       - mosquitto-data:/mosquitto/data
       - ./deploy/mosquitto:/gridtrace:ro
