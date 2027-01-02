@@ -15,7 +15,7 @@ simulator/
 ├── reports/           # 量化評估 CSV（六區段、IEEE 13、台電曲線壓測）
 ├── scripts/           # 演示、量化評估與台電曲線壓測腳本
 ├── src/               # 核心模組與 FastAPI 服務（舊版端點 + /api/v1/* v0.2 契約）
-├── tests/             # pytest 自動化測試（98 項）
+├── tests/             # pytest 自動化測試（118 項）
 ├── DATA_SOURCES.md    # 數據與技術規格來源總表（評審答辯依據）
 ├── requirements.txt   # 直接相依套件精確鎖版（8 項）
 └── requirements-lock.txt # 完整直接＋遞移相依鎖版（33 項）
@@ -33,8 +33,19 @@ python -m pip install -r requirements.txt
 py -m pytest -p no:faulthandler -v
 
 # 啟動 FastAPI 服務（本機測試埠 8003，Swagger UI: http://127.0.0.1:8003/docs）
+# 注意：開關控制端點預設 fail-closed；如需經由 HTTP 測試控制開關，請設定 SIMULATOR_CONTROL_TOKEN
 py -m uvicorn src.api:app --host 127.0.0.1 --port 8003
 ```
+
+## 環境變數（全隊 Docker Compose / 安全控制）
+
+| 環境變數 | 預設值 | 說明 |
+| --- | --- | --- |
+| `SIMULATOR_CONTROL_TOKEN` | 未設定（fail-closed） | 後端專用控制密鑰（只給 `backend` 與 `simulator`，**不可給 `agent`**）。未設定時，所有 HTTP 開關控制端點一律回 `403`；設定後須帶 `Authorization: Bearer <token>`（缺漏 `401`、錯誤 `403`）。 |
+| `SIMULATOR_ALLOW_HTTP_CONTROL` | `true` | 設為 `false` 時強制停用 HTTP 開關控制端點（`/switches/{id}/operate`、`/api/v1/commands`、`/api/v1/queries`），供未來全 MQTT Phase 5 使用。 |
+| `SIMULATOR_STATE_FILE` | 未設定（純記憶體） | 選填 JSON 路徑（例：`/data/simulator_state.json`）。設定後採原子寫入保存開關狀態、`state_version`、指令／試算防重快取與執行紀錄，容器重啟不歸零。 |
+
+> **Linux 穩定性**：所有 OpenDSS 底層呼叫已透過 `src/opendss_runtime.py` 固定隔離至單一常駐背景執行緒，避免多執行緒輪流存取 FreePascal `libdss_capi.so` 造成 segmentation fault。
 
 ## API 端點摘要
 

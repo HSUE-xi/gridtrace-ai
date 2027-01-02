@@ -27,9 +27,10 @@ def check(condition: bool, message: str) -> None:
 
 def run_smoke() -> dict[str, Any]:
     """以同一個模擬電網依序執行診斷、試算及開關操作。"""
-    app = create_app()
+    smoke_token = "local-smoke-control-token"
+    app = create_app(control_token=smoke_token, state_file="")
     steps: list[dict[str, Any]] = []
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Authorization": f"Bearer {smoke_token}"}) as client:
         def call(
             name: str, method: str, path: str,
             payload: dict[str, Any] | None = None, expected: int = 200,

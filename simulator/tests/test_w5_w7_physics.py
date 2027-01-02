@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import opendssdirect as dss
-
 from src.config_loader import load_fault_catalog
 from src.ieee13_grid import IEEE13Grid
 from src.locator import RuleBasedFaultLocator
+from src.opendss_runtime import get_dss, run_on_opendss_thread
 from src.six_section_grid import SixSectionGrid
 
 
@@ -67,9 +66,13 @@ def test_w7_animal_contact_uses_true_line_to_line_bus2_fault() -> None:
     grid.apply_fault("S2", fault_type="animal_contact")
     snap = grid.solve_and_measure()
 
-    # 驗證 OpenDSS Fault 元件確為相間跨接（bus2 不為預設接地 .0）
-    dss.Circuit.SetActiveElement("Fault.FAULT_0")
-    bus_names = list(dss.CktElement.BusNames())
+    # 驗證 OpenDSS Fault 元件確為相間跨接（bus2 不為預設接地 .0），於專用 OpenDSS 執行緒讀取
+    def _read_fault_buses() -> list[str]:
+        dss = get_dss()
+        dss.Circuit.SetActiveElement("Fault.FAULT_0")
+        return list(dss.CktElement.BusNames())
+
+    bus_names = run_on_opendss_thread(_read_fault_buses)
     assert len(bus_names) >= 2
     assert bus_names[0].lower().endswith(".1")
     assert bus_names[1].lower().endswith(".2")

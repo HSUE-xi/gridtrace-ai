@@ -78,8 +78,8 @@ def test_b1_missing_measurements_and_isolated_missing_phases_are_unsafe() -> Non
 
 def test_b2_b3_trial_stale_version_409_and_legacy_operate_bumps_version() -> None:
     """B3：新試算過期 state_version 回 409；舊版 /switches/{id}/operate 亦須遞增 state_version。"""
-    app = create_app()
-    client = TestClient(app)
+    app = create_app(control_token="test-r2-token")
+    client = TestClient(app, headers={"Authorization": "Bearer test-r2-token"})
 
     # 先以正確版本 11 建立一筆試算（應成功）
     payload_ok = {
@@ -116,9 +116,9 @@ def test_b2_b3_trial_stale_version_409_and_legacy_operate_bumps_version() -> Non
 
 def test_b4_command_save_state_failure_does_not_bump_version_or_cache() -> None:
     """B4：execute_command 若保存狀態失敗，不得殘留錯誤 state_version 或防重快取。"""
-    app = create_app()
+    app = create_app(control_token="test-r2-token")
     adapter = app.state.v02_adapter
-    client = TestClient(app)
+    client = TestClient(app, headers={"Authorization": "Bearer test-r2-token"})
 
     before_version = adapter.state_version
     before_switches = app.state.grid.get_switch_states().copy()
@@ -156,8 +156,8 @@ def test_b4_command_save_state_failure_does_not_bump_version_or_cache() -> None:
 
 def test_b5_verification_unknown_execution_404_and_no_future_timestamp() -> None:
     """B5：未知執行回 404；成功驗證之 observed_at 保留微秒且不晚於目前 UTC 時間。"""
-    app = create_app()
-    client = TestClient(app)
+    app = create_app(control_token="test-r2-token")
+    client = TestClient(app, headers={"Authorization": "Bearer test-r2-token"})
 
     r_missing = client.get("/api/v1/runs/RAIN-002/executions/X-UNKNOWN/verification")
     assert r_missing.status_code == 404
