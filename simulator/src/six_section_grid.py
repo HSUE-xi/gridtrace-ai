@@ -17,14 +17,13 @@ from itertools import count
 from pathlib import Path
 from typing import Any
 
-import opendssdirect as dss
-
 from src.config_loader import (
     DEFAULT_FAULT_TYPES_REL,
     DEFAULT_GRID_CONFIG_REL,
     load_fault_catalog,
     load_grid_config,
 )
+from src.opendss_runtime import get_dss, run_on_opendss_thread
 from src.schemas import (
     ActiveFaultSpec,
     FaultCatalog,
@@ -129,44 +128,65 @@ class SixSectionGrid:
 
     def reset_to_baseline(self) -> None:
         """重置電網至設定檔預設正常狀態（無故障、聯絡開關常開、負載倍率 1.0）。"""
-        self._switch_states = {
-            sw["asset_id"]: bool(sw["normally_closed"]) for sw in self._config["switches"]
-        }
-        self._active_faults = []
-        self._load_scale = 1.0
-        self._rated_current_overrides = {}
-        self._rebuild_opendss_model()
+        def _do() -> None:
+            self._switch_states = {
+                sw["asset_id"]: bool(sw["normally_closed"]) for sw in self._config["switches"]
+            }
+            self._active_faults = []
+            self._load_scale = 1.0
+            self._rated_current_overrides = {}
+            self._rebuild_opendss_model()
+
+        run_on_opendss_thread(_do)
 
     def get_switch_states(self) -> dict[str, bool]:
         """從 OpenDSS 引擎即時讀取所有開關狀態（True=閉合，False=開啟）。"""
-        self._ensure_model_loaded()
-        states: dict[str, bool] = {}
-        for sw_id in self._switches_by_id:
-            dss.Circuit.SetActiveElement(f"Line.{sw_id}")
-            is_enabled = bool(dss.CktElement.Enabled())
-            term1_open = bool(dss.CktElement.IsOpen(1, 0))
-            term2_open = bool(dss.CktElement.IsOpen(2, 0))
-            states[sw_id] = is_enabled and (not term1_open) and (not term2_open)
-        self._switch_states = dict(states)
-        return states
+        def _do() -> dict[str, bool]:
+            dss = get_dss()
+            self._ensure_model_loaded()
+            states: dict[str, bool] = {}
+            for sw_id in self._switches_by_id:
+                dss.Circuit.SetActiveElement(f"Line.{sw_id}")
+                is_enabled = bool(dss.CktElement.Enabled())
+                term1_open = bool(dss.CktElement.IsOpen(1, 0))
+                term2_open = bool(dss.CktElement.IsOpen(2, 0))
+                states[sw_id] = is_enabled and (not term1_open) and (not term2_open)
+            self._switch_states = dict(states)
+            return states
+
+        return run_on_opendss_thread(_do)
 
     def set_switch_state(self, switch_id: str, closed: bool) -> None:
         """切換指定開關之閉合／開啟狀態並同步至 OpenDSS。"""
         if switch_id not in self._switches_by_id:
             available = ", ".join(self._switches_by_id.keys())
             raise KeyError(f"找不到開關 '{switch_id}'，可用開關：[{available}]")
-        self._ensure_model_loaded()
         target_closed = bool(closed)
-        self._apply_switch_command(switch_id, target_closed)
-        self._switch_states[switch_id] = target_closed
+
+        def _do() -> None:
+            self._ensure_model_loaded()
+            self._apply_switch_command(switch_id, target_closed)
+            self._switch_states[switch_id] = target_closed
+
+        run_on_opendss_thread(_do)
 
     def set_load_scale(self, scale: float) -> None:
         """設定全域負載倍率（供高負載正常測試或復電超限驗證使用）。"""
         if not math.isfinite(scale) or scale <= 0:
             raise ValueError(f"負載倍率必須為大於 0 的有限數值，收到：{scale}")
-        self._load_scale = float(scale)
-        self._needs_rebuild = True
-        self._rebuild_opendss_model()
+
+        def _do() -> None:
+            prev_scale = self._load_scale
+            try:
+                self._load_scale = float(scale)
+                self._needs_rebuild = True
+                self._rebuild_opendss_model()
+            except Exception:
+                self._load_scale = prev_scale
+                self._needs_rebuild = True
+                raise
+
+        run_on_opendss_thread(_do)
 
     def set_rated_current_override(self, asset_id: str, rated_current_a: float) -> None:
         """暫時覆寫特定開關、線路或區段之額定電流（安培），用於降額安全試算。"""
@@ -179,16 +199,35 @@ class SixSectionGrid:
             raise KeyError(f"找不到設備 '{asset_id}'，無法覆寫額定電流。")
         if not math.isfinite(rated_current_a) or rated_current_a <= 0:
             raise ValueError(f"額定電流必須為大於 0 的有限數值，收到：{rated_current_a}")
-        self._rated_current_overrides[asset_id] = float(rated_current_a)
-        self._needs_rebuild = True
-        self._rebuild_opendss_model()
+
+        def _do() -> None:
+            prev_overrides = dict(self._rated_current_overrides)
+            try:
+                self._rated_current_overrides[asset_id] = float(rated_current_a)
+                self._needs_rebuild = True
+                self._rebuild_opendss_model()
+            except Exception:
+                self._rated_current_overrides = prev_overrides
+                self._needs_rebuild = True
+                raise
+
+        run_on_opendss_thread(_do)
 
     def clear_rated_current_overrides(self) -> None:
         """清除所有額定電流覆寫並恢復設定檔原始額定值。"""
-        if self._rated_current_overrides:
-            self._rated_current_overrides.clear()
-            self._needs_rebuild = True
-            self._rebuild_opendss_model()
+        def _do() -> None:
+            if self._rated_current_overrides:
+                prev_overrides = dict(self._rated_current_overrides)
+                try:
+                    self._rated_current_overrides.clear()
+                    self._needs_rebuild = True
+                    self._rebuild_opendss_model()
+                except Exception:
+                    self._rated_current_overrides = prev_overrides
+                    self._needs_rebuild = True
+                    raise
+
+        run_on_opendss_thread(_do)
 
     # ------------------------------------------------------------------
     # 狀態快照與還原（防狀態汙染鐵律）
@@ -196,14 +235,17 @@ class SixSectionGrid:
 
     def snapshot_state(self) -> GridStateSnapshot:
         """擷取目前 OpenDSS 電網完整狀態快照（含每個開關狀態、故障、負載倍率與額定電流覆寫）。"""
-        live_switches = self.get_switch_states()
-        return GridStateSnapshot(
-            site_id=self._site_id,
-            switch_states=dict(live_switches),
-            active_faults=[fault.model_copy(deep=True) for fault in self._active_faults],
-            load_scale=self._load_scale,
-            rated_current_overrides=dict(self._rated_current_overrides),
-        )
+        def _do() -> GridStateSnapshot:
+            live_switches = self.get_switch_states()
+            return GridStateSnapshot(
+                site_id=self._site_id,
+                switch_states=dict(live_switches),
+                active_faults=[fault.model_copy(deep=True) for fault in self._active_faults],
+                load_scale=self._load_scale,
+                rated_current_overrides=dict(self._rated_current_overrides),
+            )
+
+        return run_on_opendss_thread(_do)
 
     def restore_state(self, snapshot: GridStateSnapshot) -> None:
         """完整還原 OpenDSS 電網至指定快照狀態並驗證開關狀態完全一致。"""
@@ -215,23 +257,58 @@ class SixSectionGrid:
         if unknown_switches:
             raise ValueError(f"快照包含未知開關：{sorted(unknown_switches)}")
 
+        load_scale = float(snapshot.load_scale)
+        if not math.isfinite(load_scale) or load_scale <= 0:
+            raise ValueError(f"快照負載倍率必須為大於 0 的有限數值，收到：{snapshot.load_scale}")
+
+        validated_overrides: dict[str, float] = {}
+        for asset_id, val in snapshot.rated_current_overrides.items():
+            rated_a = float(val)
+            if not math.isfinite(rated_a) or rated_a <= 0:
+                raise ValueError(
+                    f"快照設備 '{asset_id}' 額定電流必須為大於 0 的有限數值，收到：{val}"
+                )
+            validated_overrides[str(asset_id)] = rated_a
+
+        for fault in snapshot.active_faults:
+            if not math.isfinite(float(fault.r_ohm)) or float(fault.r_ohm) <= 0:
+                raise ValueError(
+                    f"快照故障電阻 r_ohm 必須為大於 0 的有限數值，收到：{fault.r_ohm}"
+                )
+
         expected_switches = {
             sw_id: bool(snapshot.switch_states.get(sw_id, sw["normally_closed"]))
             for sw_id, sw in self._switches_by_id.items()
         }
-        self._switch_states = dict(expected_switches)
-        self._active_faults = [
-            fault.model_copy(deep=True) for fault in snapshot.active_faults
-        ]
-        self._load_scale = float(snapshot.load_scale)
-        self._rated_current_overrides = dict(snapshot.rated_current_overrides)
-        self._rebuild_opendss_model()
 
-        restored_switches = self.get_switch_states()
-        if restored_switches != expected_switches:
-            raise RuntimeError(
-                f"OpenDSS 開關狀態還原不一致：預期 {expected_switches}，實際 {restored_switches}"
-            )
+        def _do() -> None:
+            prev_switches = dict(self._switch_states)
+            prev_faults = [f.model_copy(deep=True) for f in self._active_faults]
+            prev_scale = self._load_scale
+            prev_overrides = dict(self._rated_current_overrides)
+            try:
+                self._switch_states = dict(expected_switches)
+                self._active_faults = [
+                    fault.model_copy(deep=True) for fault in snapshot.active_faults
+                ]
+                self._load_scale = load_scale
+                self._rated_current_overrides = dict(validated_overrides)
+                self._rebuild_opendss_model()
+
+                restored_switches = self.get_switch_states()
+                if restored_switches != expected_switches:
+                    raise RuntimeError(
+                        f"OpenDSS 開關狀態還原不一致：預期 {expected_switches}，實際 {restored_switches}"
+                    )
+            except Exception:
+                self._switch_states = prev_switches
+                self._active_faults = prev_faults
+                self._load_scale = prev_scale
+                self._rated_current_overrides = prev_overrides
+                self._needs_rebuild = True
+                raise
+
+        run_on_opendss_thread(_do)
 
     # ------------------------------------------------------------------
     # 故障注入與清除
@@ -258,8 +335,8 @@ class SixSectionGrid:
             if r_ohm is not None
             else float(fault_spec.default_params.get("r_ohm", 0.1))
         )
-        if resolved_r <= 0:
-            raise ValueError(f"故障電阻 r_ohm 必須大於 0，收到：{resolved_r}")
+        if not math.isfinite(resolved_r) or resolved_r <= 0:
+            raise ValueError(f"故障電阻 r_ohm 必須為大於 0 的有限數值，收到：{resolved_r}")
 
         resolved_phases = (
             int(phases)
@@ -279,18 +356,36 @@ class SixSectionGrid:
             phases=resolved_phases,
             r_ohm=resolved_r,
         )
-        if clear_existing:
-            self._active_faults = [new_fault]
-        else:
-            self._active_faults.append(new_fault)
+        def _do() -> None:
+            prev_faults = list(self._active_faults)
+            try:
+                if clear_existing:
+                    self._active_faults = [new_fault]
+                else:
+                    self._active_faults.append(new_fault)
 
-        self._rebuild_opendss_model()
+                self._rebuild_opendss_model()
+            except Exception:
+                self._active_faults = prev_faults
+                self._needs_rebuild = True
+                raise
+
+        run_on_opendss_thread(_do)
 
     def clear_faults(self) -> None:
         """清除所有注入故障並重建乾淨 OpenDSS 電路（保留目前開關與負載倍率）。"""
-        if self._active_faults:
-            self._active_faults = []
-            self._rebuild_opendss_model()
+        def _do() -> None:
+            if self._active_faults:
+                prev_faults = list(self._active_faults)
+                try:
+                    self._active_faults = []
+                    self._rebuild_opendss_model()
+                except Exception:
+                    self._active_faults = prev_faults
+                    self._needs_rebuild = True
+                    raise
+
+        run_on_opendss_thread(_do)
 
     # ------------------------------------------------------------------
     # 潮流求解與量測快照輸出
@@ -298,6 +393,10 @@ class SixSectionGrid:
 
     def solve_and_measure(self) -> TelemetrySnapshot:
         """執行 OpenDSS 潮流求解並回傳結構化 TelemetrySnapshot 量測快照。"""
+        return run_on_opendss_thread(self._solve_and_measure_on_thread)
+
+    def _solve_and_measure_on_thread(self) -> TelemetrySnapshot:
+        dss = get_dss()
         self._ensure_model_loaded()
         dss.Solution.Solve()
         converged = bool(dss.Solution.Converged())
@@ -336,16 +435,15 @@ class SixSectionGrid:
                 else:
                     bus_voltages_pu[bus_name] = round(min_phase, 6)
                     for phase_label, v_val in phase_map.items():
-                        if v_val > _ENERGIZED_PU_EPSILON:
-                            energized_phase_voltages.append(v_val)
-                            if v_val < v_min_limit:
-                                anomalies.append(
-                                    f"節點 {bus_name} ({phase_label}相) 電壓過低：{v_val:.4f} pu (< {v_min_limit:.2f} pu)"
-                                )
-                            elif v_val > v_max_limit:
-                                anomalies.append(
-                                    f"節點 {bus_name} ({phase_label}相) 電壓過高：{v_val:.4f} pu (> {v_max_limit:.2f} pu)"
-                                )
+                        energized_phase_voltages.append(v_val)
+                        if v_val < v_min_limit:
+                            anomalies.append(
+                                f"節點 {bus_name} ({phase_label}相) 電壓過低：{v_val:.4f} pu (< {v_min_limit:.2f} pu)"
+                            )
+                        elif v_val > v_max_limit:
+                            anomalies.append(
+                                f"節點 {bus_name} ({phase_label}相) 電壓過高：{v_val:.4f} pu (> {v_max_limit:.2f} pu)"
+                            )
             else:
                 bus_voltages_pu[bus_name] = 0.0
 
@@ -475,12 +573,14 @@ class SixSectionGrid:
 
     def _ensure_model_loaded(self) -> None:
         """確保全域 OpenDSS 引擎目前載入的是本六區段模型，避免跨模組測試互相覆蓋。"""
+        dss = get_dss()
         active_name = (dss.Circuit.Name() or "").strip().lower()
         if self._needs_rebuild or active_name != self._dss_model_name:
             self._rebuild_opendss_model()
 
     def _run_dss(self, command: str) -> None:
         """執行單筆 OpenDSS 指令，若回傳錯誤立即拋出例外避免靜默失真。"""
+        dss = get_dss()
         dss.Text.Command(command)
         err = dss.Error.Description()
         if err:
@@ -587,6 +687,7 @@ class SixSectionGrid:
         if not is_closed:
             return {"A": 0.0, "B": 0.0, "C": 0.0}
 
+        dss = get_dss()
         dss.Circuit.SetActiveElement(f"Line.{line_id}")
         n_phases = int(dss.CktElement.NumPhases())
         currents_mag_ang = list(dss.CktElement.CurrentsMagAng())

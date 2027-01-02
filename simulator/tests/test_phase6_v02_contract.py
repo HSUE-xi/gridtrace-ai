@@ -169,8 +169,8 @@ def test_v02_trial_idempotency_and_409_conflict_and_strict_fields() -> None:
 
 
 def test_v02_commands_queries_idempotency_and_verification_flow() -> None:
-    app = create_app()
-    client = TestClient(app)
+    app = create_app(control_token="test-v02-control-token")
+    client = TestClient(app, headers={"Authorization": "Bearer test-v02-control-token"})
 
     cmd1 = {
         "run_id": "RAIN-002",

@@ -12,9 +12,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import secrets
 import socket
 import struct
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Protocol
@@ -34,6 +37,8 @@ def _utc_now_rfc3339() -> str:
 
 def _encode_utf8(value: str) -> bytes:
     raw = value.encode("utf-8")
+    if len(raw) > 65535:
+        raise ValueError(f"MQTT UTF-8 字串長度超出上限（{len(raw)} > 65535 bytes）。")
     return struct.pack("!H", len(raw)) + raw
 
 
@@ -108,24 +113,30 @@ class MqttQoS1Publisher:
         host: str = "127.0.0.1",
         port: int = 1883,
         *,
-        client_id: str = "gridtrace-sim-01",
+        client_id: str | None = None,
         username: str | None = None,
         password: str | None = None,
         timeout_s: float = 5.0,
         keepalive_s: int = 30,
     ) -> None:
+        if password is not None and username is None:
+            raise ValueError("設定 MQTT password 時必須同時提供 username。")
         self.host = host
         self.port = int(port)
-        self.client_id = client_id
+        self.client_id = (
+            client_id if client_id is not None else f"gridtrace-sim-{secrets.token_hex(4)}"
+        )
         self._username = username
         self._password = password
         self.timeout_s = float(timeout_s)
         self.keepalive_s = int(keepalive_s)
         self._packet_id = 0
+        self._packet_id_lock = threading.Lock()
 
     def _next_packet_id(self) -> int:
-        self._packet_id = (self._packet_id % 65535) + 1
-        return self._packet_id
+        with self._packet_id_lock:
+            self._packet_id = (self._packet_id % 65535) + 1
+            return self._packet_id
 
     def _build_connect_packet(self) -> bytes:
         flags = 0x02  # Clean Session
@@ -217,11 +228,15 @@ class BackendAuthClient:
         timeout_s: float = DEFAULT_HTTP_TIMEOUT_S,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        self._base_url = base_url.rstrip("/")
+        normalized = base_url.rstrip("/")
+        if normalized.endswith("/api/v1"):
+            normalized = normalized[: -len("/api/v1")]
+        self._base_url = normalized
         self._client = httpx.Client(
             base_url=f"{self._base_url}/api/v1",
             timeout=timeout_s,
             transport=transport,
+            trust_env=False,
         )
         self._access_token: str | None = None
 
@@ -329,6 +344,18 @@ class BackendAuthClient:
         self.close()
 
 
+def derive_rain_event_ids(run_id: str) -> tuple[str, str]:
+    """由 run_id 衍生穩定、大小寫敏感、合法 SafeId（<= 80 字元）且跨批次不撞鍵的兩筆事件 ID。"""
+    if run_id == "RAIN-002":
+        return "EV-201", "EV-202"
+    safe_prefix = (
+        "".join(ch for ch in run_id if ch.isascii() and (ch.isalnum() or ch == "-"))[:24]
+        or "RUN"
+    )
+    digest = hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:10]
+    return f"EV-{safe_prefix}-{digest}-01", f"EV-{safe_prefix}-{digest}-02"
+
+
 def build_rain002_bundle(
     *,
     run_id: str = "RAIN-002",
@@ -344,11 +371,8 @@ def build_rain002_bundle(
     ts = occurred_at if occurred_at is not None else timestamp_fn()
     if event_ids is not None:
         ev1_id, ev2_id = event_ids
-    elif run_id == "RAIN-002":
-        ev1_id, ev2_id = "EV-201", "EV-202"
     else:
-        safe_prefix = "".join(ch for ch in run_id.upper() if ch.isalnum() or ch == "-")[:24] or "RUN"
-        ev1_id, ev2_id = f"EV-{safe_prefix}-01", f"EV-{safe_prefix}-02"
+        ev1_id, ev2_id = derive_rain_event_ids(run_id)
     register = {
         "schema_version": "1.0",
         "run_id": run_id,
@@ -404,6 +428,59 @@ def build_rain002_bundle(
     return {"register": register, "events": events, "heartbeat": heartbeat}
 
 
+def _is_query_ready(
+    incidents: Any,
+    connectivity: Any,
+    expected_event_count: int = 1,
+) -> bool:
+    """判斷後端是否已完成 MQTT 事件與心跳入庫（對齊 examples/v0.2/responses.json 與既有 mock）。"""
+    items: list[Any] | None = None
+    if isinstance(incidents, list):
+        items = incidents
+    elif isinstance(incidents, dict):
+        if isinstance(incidents.get("items"), list):
+            items = incidents["items"]
+        elif isinstance(incidents.get("incidents"), list):
+            items = incidents["incidents"]
+
+    if items is not None:
+        event_counts = [
+            item["event_count"]
+            for item in items
+            if isinstance(item, dict)
+            and isinstance(item.get("event_count"), (int, float))
+            and not isinstance(item.get("event_count"), bool)
+        ]
+        if event_counts:
+            incidents_ready = sum(event_counts) >= max(1, int(expected_event_count))
+        else:
+            incidents_ready = len(items) > 0
+    else:
+        incidents_ready = bool(incidents)
+
+    if isinstance(connectivity, dict):
+        counts = connectivity.get("counts")
+        if isinstance(counts, dict):
+            raw_online = counts.get("ONLINE", 0)
+            conn_ready = (
+                isinstance(raw_online, (int, float))
+                and not isinstance(raw_online, bool)
+                and int(raw_online) > 0
+            )
+        elif str(connectivity.get("status", "")).upper() == "PENDING":
+            conn_ready = False
+        elif "online" in connectivity and isinstance(connectivity["online"], (int, float)):
+            conn_ready = connectivity["online"] > 0
+        elif "reporting" in connectivity and isinstance(connectivity["reporting"], (int, float)):
+            conn_ready = connectivity["reporting"] > 0
+        else:
+            conn_ready = bool(connectivity)
+    else:
+        conn_ready = bool(connectivity)
+
+    return incidents_ready and conn_ready
+
+
 class Rain002PublisherService:
     """串接 Phase 4 認證 HTTP 用戶端與 MQTT QoS 1 發送端，執行 RAIN-002 第一交付流程。"""
 
@@ -430,6 +507,8 @@ class Rain002PublisherService:
         query_after: bool = True,
         heartbeat_rounds: int = 1,
         heartbeat_interval_s: float = 0.0,
+        query_poll_attempts: int = 5,
+        query_poll_interval_s: float = 0.25,
         sleep_fn: Callable[[float], None] = time.sleep,
         timestamp_fn: Callable[[], str] = _utc_now_rfc3339,
     ) -> dict[str, Any]:
@@ -466,16 +545,30 @@ class Rain002PublisherService:
                 hb_msg = dict(base_hb)
                 hb_msg["sequence"] = start_seq + idx
                 if idx > 0:
-                    hb_msg["sent_at"] = timestamp_fn()
                     if heartbeat_interval_s > 0:
                         sleep_fn(heartbeat_interval_s)
+                    hb_msg["sent_at"] = timestamp_fn()
                 self._mqtt.publish_json(self._heartbeat_topic, hb_msg, qos=1)
                 summary["heartbeats_sent"] += 1
             summary["heartbeat_published"] = summary["heartbeats_sent"] > 0
 
             if query_after:
-                summary["incidents"] = self._backend.get_incidents(run_id)
-                summary["connectivity_summary"] = self._backend.get_connectivity_summary(run_id)
+                attempts = max(1, int(query_poll_attempts))
+                expected_events = len(data["events"])
+                incidents: Any = None
+                connectivity: Any = None
+                for attempt in range(attempts):
+                    incidents = self._backend.get_incidents(run_id)
+                    connectivity = self._backend.get_connectivity_summary(run_id)
+                    if (
+                        _is_query_ready(incidents, connectivity, expected_event_count=expected_events)
+                        or attempt + 1 >= attempts
+                    ):
+                        break
+                    if query_poll_interval_s > 0:
+                        sleep_fn(query_poll_interval_s)
+                summary["incidents"] = incidents
+                summary["connectivity_summary"] = connectivity
         finally:
             summary["logout_ok"] = self._backend.logout()
 

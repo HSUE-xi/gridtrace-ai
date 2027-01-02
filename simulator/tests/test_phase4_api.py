@@ -17,11 +17,15 @@ from src.schemas import LocateRequest
 from src.six_section_grid import SixSectionGrid
 
 
+TEST_CONTROL_TOKEN = "test-backend-control-token"
+TEST_AUTH_HEADERS = {"Authorization": f"Bearer {TEST_CONTROL_TOKEN}"}
+
+
 @pytest.fixture
 def service() -> Iterator[tuple[FastAPI, TestClient]]:
     """每個案例從獨立的六區段基準電網開始。"""
-    app = create_app(SixSectionGrid())
-    with TestClient(app) as client:
+    app = create_app(SixSectionGrid(), control_token=TEST_CONTROL_TOKEN)
+    with TestClient(app, headers=TEST_AUTH_HEADERS) as client:
         yield app, client
 
 
@@ -241,9 +245,9 @@ def test_app_states_are_independent(service: Service) -> None:
     app, first = service
     path = "/switches/SW_F1_CB/operate"
     body(first.post(path, json={"closed": False, "approved": True}))
-    other = create_app(SixSectionGrid())
+    other = create_app(SixSectionGrid(), control_token=TEST_CONTROL_TOKEN)
     assert other.state.lock is app.state.lock
-    with TestClient(other) as second:
+    with TestClient(other, headers=TEST_AUTH_HEADERS) as second:
         assert body(second.get("/grid/state"))["switch_states"]["SW_F1_CB"] is True
         assert body(first.get("/grid/state"))["switch_states"]["SW_F1_CB"] is False
         assert body(second.get("/grid/state"))["switch_states"]["SW_F1_CB"] is True
@@ -256,12 +260,12 @@ def test_operate_restore_failure_resets_active_grid(
     import src.api as api_module
 
     grid = SixSectionGrid()
-    app = create_app(grid)
+    app = create_app(grid, control_token=TEST_CONTROL_TOKEN)
     orig_restore = grid.restore_state
     monkeypatch.setattr(grid, "set_switch_state", lambda *_: (_ for _ in ()).throw(RuntimeError("操作失敗")))
     monkeypatch.setattr(grid, "restore_state", lambda *_: (_ for _ in ()).throw(RuntimeError("還原失敗")))
 
-    with TestClient(app, raise_server_exceptions=False) as client:
+    with TestClient(app, raise_server_exceptions=False, headers=TEST_AUTH_HEADERS) as client:
         response = client.post("/switches/SW_TIE/operate", json={"closed": True, "approved": True})
         assert response.status_code == 500
         assert api_module._active_grid is None

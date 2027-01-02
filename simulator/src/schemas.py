@@ -6,9 +6,10 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class FaultTypeSpec(BaseModel):
@@ -52,6 +53,8 @@ class FaultCatalog(BaseModel):
 
 class ActiveFaultSpec(BaseModel):
     """目前注入於模擬電網中的故障紀錄。"""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     fault_asset_id: str = Field(..., description="故障所屬區段或設備 asset_id")
     bus_name: str = Field(..., description="OpenDSS 故障注入節點名稱")
@@ -156,6 +159,8 @@ class TelemetrySnapshot(BaseModel):
 class GridStateSnapshot(BaseModel):
     """電網可還原狀態快照（供復電試算 try...finally 防狀態汙染使用）。"""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     site_id: str
     switch_states: dict[str, bool]
     active_faults: list[ActiveFaultSpec] = Field(default_factory=list)
@@ -165,6 +170,8 @@ class GridStateSnapshot(BaseModel):
 
 class LocateRequest(BaseModel):
     """故障定位請求結構（可供 Phase 2 規則引擎與 Phase 4 API 共用）。"""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     site_id: str = Field(default="SITE_SIX_SECTION_11KV")
     switch_currents_a: dict[str, float] = Field(
@@ -192,6 +199,23 @@ class LocateRequest(BaseModel):
         gt=0.0,
         description="覆寫預設故障電流門檻（安培），選填",
     )
+
+    @field_validator("switch_currents_a")
+    @classmethod
+    def _validate_switch_currents(cls, value: dict[str, float]) -> dict[str, float]:
+        for sw_id, current in value.items():
+            if not math.isfinite(current) or current < 0.0:
+                raise ValueError(
+                    f"開關 {sw_id} 電流值必須為大於等於 0 的有限數值，收到：{current}"
+                )
+        return value
+
+    @field_validator("fault_threshold_a")
+    @classmethod
+    def _validate_fault_threshold(cls, value: Optional[float]) -> Optional[float]:
+        if value is not None and (not math.isfinite(value) or value <= 0.0):
+            raise ValueError(f"fault_threshold_a 必須為大於 0 的有限數值，收到：{value}")
+        return value
 
 
 class LocateResult(BaseModel):
@@ -245,6 +269,8 @@ class RestorationPlan(BaseModel):
 
 class PlanEvaluateRequest(BaseModel):
     """復電方案試算 API 請求結構。"""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     site_id: str = Field(default="SITE_SIX_SECTION_11KV")
     fault_asset_id: Optional[str] = Field(
