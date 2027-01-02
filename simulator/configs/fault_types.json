@@ -1,0 +1,68 @@
+{
+  "schema_version": "1.0",
+  "is_simulated": true,
+  "parameter_note": "本檔案定義可擴充之配電網故障類別與假設模擬參數，主程式皆從此處動態載入，不寫死故障類型。",
+  "default_fault_type": "three_phase_short",
+  "fault_types": [
+    {
+      "code": "three_phase_short",
+      "display_name": "三相短路故障",
+      "detection_mode": "rule",
+      "severity": "critical",
+      "description": "三相對稱低阻抗短路，故障電流顯著高於額定電流，為規則式保護與定位之基準案例。",
+      "default_params": {
+        "phases": 3,
+        "r_ohm": 0.1,
+        "fault_mode": "three_phase"
+      }
+    },
+    {
+      "code": "single_line_to_ground",
+      "display_name": "單相接地短路故障",
+      "detection_mode": "rule",
+      "severity": "high",
+      "description": "單相導線對地低阻抗短路，常見於架空線絕緣子閃絡或單相分支故障。",
+      "default_params": {
+        "phases": 1,
+        "r_ohm": 0.5,
+        "fault_mode": "ground"
+      }
+    },
+    {
+      "code": "animal_contact",
+      "display_name": "動物碰觸故障",
+      "detection_mode": "rule",
+      "severity": "high",
+      "description": "鳥類或松鼠等動物跨接兩相造成之相間中低阻抗短路（假設模擬參數；若單相節點則退回對地）。",
+      "default_params": {
+        "phases": 2,
+        "r_ohm": 5.0,
+        "fault_mode": "line_to_line"
+      }
+    },
+    {
+      "code": "flooding",
+      "display_name": "淹水絕緣劣化故障",
+      "detection_mode": "model",
+      "severity": "high",
+      "description": "地下配電室或管溝淹水導致三相絕緣下降之中阻抗故障（假設模擬參數，後續可銜接 AI 模型判別）。",
+      "default_params": {
+        "phases": 3,
+        "r_ohm": 15.0,
+        "fault_mode": "three_phase"
+      }
+    },
+    {
+      "code": "tree_contact",
+      "display_name": "樹枝碰觸高阻抗故障",
+      "detection_mode": "model",
+      "severity": "medium",
+      "description": "樹枝碰觸架空導線造成之單相中高阻抗接地故障（假設模擬參數，可檢驗規則門檻邊界與後續 AI 擴充）。",
+      "default_params": {
+        "phases": 1,
+        "r_ohm": 18.0,
+        "fault_mode": "ground"
+      }
+    }
+  ]
+}

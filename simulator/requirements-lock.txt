@@ -1,0 +1,42 @@
+# 智慧電網故障診斷與復電試算模組 — 完整相依鎖定檔（33 個直接＋遞移套件）
+# 不含任何與本專案無關之全域套件；已逐項核對套件 metadata 維護者與來源
+# 全部為歐美／國際主流開源套件，零中國開發軟硬體／模型／工具
+# 驗證環境：Windows / CPython 3.14.7（鎖定日期：2026-12-30）
+# 安裝指令：py -m pip install -r requirements-lock.txt
+
+# --- 直接相依（8） ---
+fastapi==0.170.3
+httpx==0.29.0
+numpy==2.5.3
+opendssdirect.py==0.9.4
+pandas==3.0.5
+pydantic==2.14.4
+pytest==9.2.0
+uvicorn==0.58.0
+
+# --- 遞移相依（25） ---
+annotated-doc==0.0.7
+annotated-types==0.9.0
+anyio==4.16.0
+certifi==2026.11.20
+cffi==2.1.1
+click==8.5.1
+colorama==0.4.6
+dss-python==0.15.7
+dss-python-backend==0.14.5
+h11==0.16.0
+httpcore==1.0.9
+idna==3.22
+iniconfig==2.3.1
+opentelemetry-api==1.46.2
+packaging==26.3
+pluggy==1.7.0
+pycparser==3.11
+pydantic-core==2.50.5
+pygments==2.21.1
+python-dateutil==2.9.0.post0
+six==1.17.0
+starlette==1.11.2
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+tzdata==2026.4
