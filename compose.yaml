@@ -54,6 +54,8 @@ services:
       LOGIN_VIEWER_PASSWORD: ${LOGIN_VIEWER_PASSWORD:?請先依 README 建立 .env}
       LOGIN_AGENT_PASSWORD: ${LOGIN_AGENT_PASSWORD:?請先依 README 建立 .env}
       LOGIN_SIMULATOR_PASSWORD: ${LOGIN_SIMULATOR_PASSWORD:?請先依 README 建立 .env}
+      # 操作模擬開關的密鑰，只能給 backend 和 simulator。後端目前還沒使用。
+      SIMULATOR_CONTROL_TOKEN: ${SIMULATOR_CONTROL_TOKEN:?請依 README 第 2 節補上}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -89,6 +91,8 @@ services:
       MQTT_PORT: "1883"
       MQTT_USER: simulator
       MQTT_PASSWORD: ${MQTT_SIMULATOR_PASSWORD}
+      # 操作開關的 API 要帶這個密鑰，不可傳給 agent 或 model。
+      SIMULATOR_CONTROL_TOKEN: ${SIMULATOR_CONTROL_TOKEN:?請依 README 第 2 節補上}
     ports:
       - "127.0.0.1:8003:8003"
     # 開關狀態只存在記憶體，重啟會歸零。刻意不自動重啟，當掉時才看得見。
@@ -137,7 +141,7 @@ networks:
     internal: true
   # MQTT 專用。
   bus:
-  # HTTP 服務互相呼叫。已知問題：agent 也在這裡，而 simulator 操作開關的 API 沒有身分驗證。
+  # HTTP 服務互相呼叫。agent 也在這裡，所以 simulator 操作開關的 API 靠密鑰保護。
   app:
 
 volumes:

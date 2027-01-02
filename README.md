@@ -22,10 +22,11 @@ Windows PowerShell：
 ```powershell
 if (Test-Path .env) { '.env already exists' } else {
   $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-  Get-Content .env.example -Encoding UTF8 | Where-Object { $_ -match '=change-me$' } | ForEach-Object {
+  $names = @(Get-Content .env.example -Encoding UTF8 | Where-Object { $_ -match '=change-me$' } | ForEach-Object { $_.Split('=')[0] })
+  $names + 'SIMULATOR_CONTROL_TOKEN' | ForEach-Object {
     $bytes = New-Object byte[] 32
     $rng.GetBytes($bytes)
-    $_.Split('=')[0] + '=' + [BitConverter]::ToString($bytes).Replace('-', '').ToLower()
+    $_ + '=' + [BitConverter]::ToString($bytes).Replace('-', '').ToLower()
   } | Set-Content .env -Encoding ascii
 }
 ```
@@ -33,7 +34,25 @@ if (Test-Path .env) { '.env already exists' } else {
 macOS 或 Linux：
 
 ```bash
-[ -e .env ] || grep '=change-me$' .env.example | while IFS== read -r name _; do echo "$name=$(openssl rand -hex 32)"; done > .env
+[ -e .env ] || { grep '=change-me$' .env.example | cut -d= -f1; echo SIMULATOR_CONTROL_TOKEN; } | while read -r name; do echo "$name=$(openssl rand -hex 32)"; done > .env
+```
+
+**已經有 `.env` 的人**只要補上開關密鑰 `SIMULATOR_CONTROL_TOKEN`。以下指令只新增這一項，不會改動其他密碼，已經有了就不會重複新增。不要刪掉 `.env` 重新產生，否則密碼會和已建立的資料庫對不上。補完後執行第 3 步。
+
+Windows PowerShell：
+
+```powershell
+if (Select-String -Path .env -Pattern '^SIMULATOR_CONTROL_TOKEN=.' -Quiet) { 'SIMULATOR_CONTROL_TOKEN already exists' } else {
+  $bytes = New-Object byte[] 32
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+  Add-Content .env -Encoding ascii -Value ("`r`nSIMULATOR_CONTROL_TOKEN=" + [BitConverter]::ToString($bytes).Replace('-', '').ToLower())
+}
+```
+
+macOS 或 Linux：
+
+```bash
+grep -q '^SIMULATOR_CONTROL_TOKEN=.' .env || printf '\nSIMULATOR_CONTROL_TOKEN=%s\n' "$(openssl rand -hex 32)" >> .env
 ```
 
 ### 3. 啟動
@@ -66,6 +85,8 @@ docker compose up -d --build --wait
 |simulator|模擬器，註冊設備和同步快照|`LOGIN_SIMULATOR_PASSWORD`|
 
 MQTT 帳號和登入帳號是分開的，只有 `backend` 和 `simulator` 兩個，密碼是 `MQTT_BACKEND_PASSWORD` 和 `MQTT_SIMULATOR_PASSWORD`。
+
+操作模擬開關（`POST /switches/{id}/operate`、`/api/v1/commands`、`/api/v1/queries`）要另外帶 `Authorization: Bearer <SIMULATOR_CONTROL_TOKEN>`。這個密鑰只給 backend 和 simulator，**不可給 agent 或 model**。後端目前只收到密鑰，還沒有使用它。
 
 ### 5. 送一批測試資料
 
@@ -126,7 +147,6 @@ docker compose stop
 - **改密碼：** 資料庫和登入帳號建立後，只改 `.env` 不會更新它們的密碼，反而會讓後端連不上資料庫。MQTT 密碼則會在重新執行第 3 步後生效。
 - **模擬器狀態：** 開關狀態只存在記憶體，重啟或重建後歸零。模擬器當掉時不會自動重啟，請先用 `docker compose logs simulator` 留下紀錄，再執行第 3 步。
 - **後端寫入失敗：** 後端會中斷 MQTT 並變成 unhealthy，但不會自動重啟。排除原因後執行 `docker compose restart backend`。
-- **模擬器的開關 API 沒有身分驗證：** agent 和 simulator 在同一個網路，因此 agent 目前可以直接操作模擬開關。
 - **除錯模式會降低隔離：** 預設情況下 agent 和 model 連不到 mosquitto。用第 7 節開放 1883 期間，它們用 IP 或經由主機就碰得到，只靠帳密擋住。用完請切回預設，也不要把 MQTT 密碼交給 agent 或 model。
 - **重送測試：** `examples/v0.2/event.json` 的事件編號固定，資料又會保留，所以只有第一次送會增加一筆，之後都不會增加。
 
