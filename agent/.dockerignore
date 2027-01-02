@@ -1,0 +1,16 @@
+# Deny-all by default; explicitly whitelist only Agent product files and minimal requirements.
+*
+!requirements.txt
+!__init__.py
+!app.py
+!backend.py
+!environment.py
+!explain.py
+!main.py
+!model.py
+!network.py
+!probe.py
+!query.py
+!recalc.py
+!simulator.py
+!submission.py
